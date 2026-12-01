@@ -135,7 +135,7 @@ SEV, platform changes) and a card that ships with it.
 ## Development
 
 ```bash
-python3.13 -m venv .venv && .venv/bin/pip install pytest-homeassistant-custom-component pytest-cov
+python3.13 -m venv .venv && .venv/bin/pip install pytest-homeassistant-custom-component pytest-cov home-assistant-frontend
 .venv/bin/pytest            # offline tests on recorded API responses
 .venv/bin/pytest -m live    # one smoke test against efa.vrr.de
 ```

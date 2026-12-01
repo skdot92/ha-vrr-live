@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install pytest-homeassistant-custom-component pytest-cov
+      - run: pip install pytest-homeassistant-custom-component pytest-cov home-assistant-frontend
       - run: pytest -q --cov=custom_components/vrr_live --cov-report=term-missing
 
   live:
@@ -32,5 +32,5 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install pytest-homeassistant-custom-component
+      - run: pip install pytest-homeassistant-custom-component home-assistant-frontend
       - run: pytest -q -m live
