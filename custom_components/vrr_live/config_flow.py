@@ -68,14 +68,34 @@ def _direction_options(directions: list[Direction], selected: list[str]) -> list
     return options
 
 
+# Stop names that mean nothing without their town ("Rathaus" exists everywhere).
+_GENERIC_STOPS = {
+    "hauptbahnhof", "hbf", "bahnhof", "bf", "rathaus", "markt", "marktplatz", "busbahnhof",
+    "zob", "kirche", "friedhof", "schule", "post", "mitte", "zentrum", "stadtmitte",
+}
+
+
+def _short_stop(name: str) -> str:
+    """'Wetter (Ruhr), Heilkenstr.' -> 'Heilkenstr.'; keeps the town for generic names."""
+    town, sep, stop = name.partition(", ")
+    if not sep:
+        return name
+    if stop.rstrip(".").casefold() in _GENERIC_STOPS:
+        return f"{town} {stop}"
+    return stop
+
+
 def _title(stop: str, directions: list[Direction], selected: list[str]) -> str:
-    chosen = [d for d in directions if d.id in selected]
+    """Short default name, e.g. 'Heilkenstr. → Herdecke Herrentisch'.
+
+    It becomes the device name and thus part of every entity id, so keep it
+    short: stop without its town plus the main destination of the first
+    chosen direction. Without a direction the full stop name is used.
+    """
+    chosen = [d for d in directions if d.id in selected and d.destinations]
     if not chosen:
         return stop
-    dests = []
-    for d in chosen:
-        dests += [x for x in d.destinations[:2] if x not in dests]
-    return f"{stop} → {', '.join(dests[:3])}"
+    return f"{_short_stop(stop)} → {chosen[0].destinations[0]}"
 
 
 class VrrLiveConfigFlow(ConfigFlow, domain=DOMAIN):
