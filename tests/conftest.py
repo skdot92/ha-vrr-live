@@ -28,7 +28,11 @@ DM = {
     "de:05914:2040": "dm_grundschoetteler",
     "de:05513:4662": "dm_buer_rathaus",
 }
-SF = {"essen hbf": "sf_essen_hbf", "grundschötteler str": "sf_grundschoetteler"}
+SF = {
+    "essen hbf": "sf_essen_hbf",
+    "grundschötteler str": "sf_grundschoetteler",
+    "essen rüttenscheider straße 1": "sf_ruettenscheider",
+}
 
 
 class FakeEfa:
@@ -45,7 +49,12 @@ class FakeEfa:
         if endpoint == "XML_DM_REQUEST":
             data = load(DM.get(params["name_dm"], "dm_invalid"))["response"]
             return _apply_server_filters(data, params)
-        return load(SF.get(params["name_sf"].casefold(), "dm_invalid"))["response"]
+        if endpoint == "XML_TRIP_REQUEST2":
+            known = load("sf_ruettenscheider")["response"]["locations"][0]["id"]
+            if params["name_destination"] == known:
+                return load("trip_grund_ruettenscheider")["response"]
+            return load("trip_ambiguous")["response"]
+        return load(SF.get(params["name_sf"].lower(), "dm_invalid"))["response"]
 
     def dm_calls(self) -> list[dict]:
         return [p for e, p in self.calls if e == "XML_DM_REQUEST"]

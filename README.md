@@ -33,6 +33,8 @@ No API key needed. Unofficial project, not affiliated with the VRR.
 - **Light on the public API:** all entries for the same stop share one request,
   requests are sized to your filters, minimum interval 60 s with jitter and
   back-off on errors. Short outages keep showing the last data for 5 minutes.
+- **Trip planner card** `custom:vrr-trip-card`: fixed start stop, destination
+  with suggestions, favourites, transfers, platforms, walking, delays.
 - **Card** `custom:vrr-live-card` ships with the integration and is loaded
   automatically. It shows the direction on every row and groups by stop side
   when a stop has 2–4 sides.
@@ -91,6 +93,40 @@ hide_header: false
 ```
 
 The card also has a visual editor and appears in the card picker as *VRR Live*.
+
+## Trip planner card
+
+Plan a trip from your stop: type an address, stop or place (with suggestions),
+or tap a favourite. Shows connections with transfers, platforms, walking and
+real-time delays; tap a connection for the details, *Later* for more.
+
+```yaml
+type: custom:vrr-trip-card
+entity: sensor.hagen_grundschotteler_str_departures   # start = this stop
+results: 4
+favorites:
+  - name: Arbeit
+    destination: Essen Rüttenscheider Straße 1
+    icon: mdi:briefcase
+  - name: Essen Hbf
+    destination: de:05113:9289                          # stop/location id also works
+    icon: mdi:train
+```
+
+The card uses two actions you can also call from scripts and automations:
+
+```yaml
+action: vrr_live.plan_trip
+data:
+  origin: sensor.hagen_grundschotteler_str_departures   # or a stop id / name
+  destination: Essen Rüttenscheider Straße 1
+  time: "2026-12-02 07:45:00"     # optional, default now
+  arrive_by: true                  # optional
+  results: 3
+response_variable: trip
+```
+
+`vrr_live.search_location` (`query`) returns matching stops, addresses and places.
 
 ## Automations
 
