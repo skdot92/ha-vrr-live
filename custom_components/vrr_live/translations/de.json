@@ -29,7 +29,7 @@
           "products": "Verkehrsmittel (leer = alle)",
           "lines": "Linien, kommagetrennt (z. B. U11, 107)",
           "destinations": "Ziel enthält (kommagetrennt)",
-          "platforms": "Gleise/Bahnsteige (kommagetrennt)",
+          "platforms": "Gleise / Bussteige (kommagetrennt)",
           "offset": "Fußweg – Abfahrten ausblenden, die früher fahren als",
           "hide_cancelled": "Ausgefallene Fahrten ausblenden",
           "scan_interval": "Aktualisierungsintervall"

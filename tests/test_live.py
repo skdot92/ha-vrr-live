@@ -72,3 +72,23 @@ async def test_filters(hass: HomeAssistant) -> None:
     deps = hass.states.get("sensor.essen_hbf_departures").attributes["departures"]
     print([(d["line"], d["destination"], d["minutes"]) for d in deps])
     assert deps and all(d["line"] == "U11" for d in deps)
+
+
+async def test_bus_stop_platform_filter(hass: HomeAssistant) -> None:
+    """Bus bays come as '02'; filtering by '2' must still match."""
+    from custom_components.vrr_live.coordinator import norm_platform
+
+    assert norm_platform("Steig 02") == norm_platform("Gleis 2") == norm_platform("2") == "2"
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Buer Rathaus",
+        data={"stop_id": "de:05513:4662", "stop_name": "Buer Rathaus"},
+        options={"number": 5, "products": ["bus"]},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    deps = hass.states.get("sensor.buer_rathaus_departures").attributes["departures"]
+    print([(d["line"], d["destination"], d["platform"], d["minutes"]) for d in deps])
+    assert deps and all(d["product"] == "bus" for d in deps)

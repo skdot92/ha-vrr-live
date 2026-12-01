@@ -40,6 +40,19 @@ def split_list(value: str | list[str] | None) -> list[str]:
     return [v.strip().casefold() for v in value if v and v.strip()]
 
 
+_PLATFORM_PREFIXES = ("gleis", "bussteig", "bstg.", "bstg", "steig", "bahnsteig")
+
+
+def norm_platform(value: str | None) -> str:
+    """'Gleis 04' / 'Bstg. 4' / '4' -> '4'"""
+    p = (value or "").casefold().strip()
+    for prefix in _PLATFORM_PREFIXES:
+        if p.startswith(prefix):
+            p = p[len(prefix):].strip()
+            break
+    return p.lstrip("0") or p
+
+
 @dataclass
 class VrrData:
     stop_name: str
@@ -64,7 +77,7 @@ class VrrCoordinator(DataUpdateCoordinator[VrrData]):
         self.offset: int = int(opts.get(CONF_OFFSET, DEFAULT_OFFSET))
         self.lines = split_list(opts.get(CONF_LINES))
         self.destinations = split_list(opts.get(CONF_DESTINATIONS))
-        self.platforms = split_list(opts.get(CONF_PLATFORMS))
+        self.platforms = {norm_platform(p) for p in split_list(opts.get(CONF_PLATFORMS))}
         self.products = set(opts.get(CONF_PRODUCTS) or [])
         self.hide_cancelled: bool = opts.get(CONF_HIDE_CANCELLED, False)
 
@@ -98,9 +111,7 @@ class VrrCoordinator(DataUpdateCoordinator[VrrData]):
                 d in dep.destination.casefold() for d in self.destinations
             ):
                 continue
-            if self.platforms and (dep.platform or "").casefold().removeprefix(
-                "gleis "
-            ) not in {p.removeprefix("gleis ") for p in self.platforms}:
+            if self.platforms and norm_platform(dep.platform) not in self.platforms:
                 continue
             result.append(dep)
             if len(result) >= self.number:

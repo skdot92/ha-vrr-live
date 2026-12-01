@@ -17,8 +17,8 @@ const PRODUCT_STYLE = {
 };
 
 const T = {
-  de: { now: "jetzt", min: "Min.", cancelled: "Fällt aus", platform: "Gl.", none: "Keine Abfahrten", unavailable: "Nicht verfügbar" },
-  en: { now: "now", min: "min", cancelled: "Cancelled", platform: "Pl.", none: "No departures", unavailable: "Unavailable" },
+  de: { now: "jetzt", min: "Min.", cancelled: "Fällt aus", platform: "Gl.", stop: "Steig", none: "Keine Abfahrten", unavailable: "Nicht verfügbar" },
+  en: { now: "now", min: "min", cancelled: "Cancelled", platform: "Pl.", stop: "Stop", none: "No departures", unavailable: "Unavailable" },
 };
 
 const esc = (s) =>
@@ -136,10 +136,14 @@ class VrrLiveCard extends HTMLElement {
       delay = d.delay > 0 ? `<span class="delay late">+${d.delay}</span>` : `<span class="delay ontime">${clock(planned)}</span>`;
     }
 
-    const plat = (d.platform || "").replace(/^(Gleis|Bstg\.?|Bahnsteig)\s*/i, "");
+    const plat = (d.platform || "")
+      .replace(/^(Gleis|Bussteig|Bstg\.?|Steig|Bahnsteig)\s*/i, "")
+      .replace(/^0+(?=\d)/, "");
+    const isRoad = ["bus", "ondemand", "sev"].includes(d.product);
+    const label = this._t(isRoad ? "stop" : "platform");
     const platform =
       cfg.show_platform && plat
-        ? `<span class="platform">${esc(/^\d/.test(plat) ? `${this._t("platform")} ${plat}` : plat)}</span>`
+        ? `<span class="platform">${esc(/^\d/.test(plat) ? `${label} ${plat}` : plat)}</span>`
         : "";
 
     const infos =

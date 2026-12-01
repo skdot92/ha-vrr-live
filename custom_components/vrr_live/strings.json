@@ -29,7 +29,7 @@
           "products": "Transport types (empty = all)",
           "lines": "Lines, comma-separated (e.g. U11, 107)",
           "destinations": "Destinations contain (comma-separated)",
-          "platforms": "Platforms (comma-separated)",
+          "platforms": "Platforms / bus bays (comma-separated)",
           "offset": "Walking time – hide departures sooner than",
           "hide_cancelled": "Hide cancelled departures",
           "scan_interval": "Update interval"
