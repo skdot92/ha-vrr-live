@@ -19,7 +19,7 @@ import aiohttp
 
 _LOGGER = logging.getLogger(__name__)
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 BASE_URL = "https://efa.vrr.de/standard"
 TIMEOUT = aiohttp.ClientTimeout(total=15)
 HEADERS = {

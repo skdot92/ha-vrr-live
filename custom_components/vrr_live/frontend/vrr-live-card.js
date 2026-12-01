@@ -1,5 +1,5 @@
 /* VRR Live card – departure board for sensors created by the vrr_live integration. */
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 
 const PRODUCT_STYLE = {
   longdistance: { bg: "#ffffff", fg: "#ec0016", border: "#ec0016", shape: "rect" },
