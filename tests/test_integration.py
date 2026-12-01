@@ -109,7 +109,9 @@ async def test_sensors(hass: HomeAssistant, efa, at_fixture_time) -> None:
     deps = state.attributes["departures"]
     assert 0 < len(deps) <= 6
     assert all(d["product"] in ("ubahn", "tram") and d["minutes"] >= 3 for d in deps)
-    assert state.attributes["unit_of_measurement"] == "min"
+    # No unit/device class -> HA shows text instead of a history graph.
+    assert "unit_of_measurement" not in state.attributes
+    assert "device_class" not in state.attributes
 
     # The request asked EFA for U-Bahn/tram only.
     params = efa.dm_calls()[-1]

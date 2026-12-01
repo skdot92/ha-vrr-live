@@ -6,7 +6,6 @@ from datetime import datetime
 from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
-from homeassistant.const import UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -50,10 +49,11 @@ def _next(deps: list[Departure]) -> Departure | None:
 
 
 class DeparturesSensor(VrrEntity, SensorEntity):
-    """State = minutes until the next departure that actually runs."""
+    """State = minutes until the next departure that actually runs (plain number)."""
 
-    _attr_native_unit_of_measurement = UnitOfTime.MINUTES
-    _attr_device_class = SensorDeviceClass.DURATION
+    # No unit / device class on purpose: HA would draw a sawtooth history
+    # graph. Without them the state is shown as text (still an integer for
+    # templates); use the next-departure timestamp sensor for automations.
     # Keep the recorder small; the list changes every poll.
     _unrecorded_attributes = frozenset({"departures", "directions", "fetched_at"})
 
