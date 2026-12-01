@@ -60,12 +60,15 @@ async def test_flow_with_direction(hass: HomeAssistant, efa, at_fixture_time) ->
         result["flow_id"], {"directions": [f"{GRUND}:0:2"]}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"].startswith("Hagen, Grundschötteler Str. → Gevelsberg Hbf")
+    # Short default name: stop without town + main destination of that side.
+    main_dest = options[1]["label"].split("→ ")[1].split(",")[0].split(" (")[0]
+    assert result["title"] == f"Grundschötteler Str. → {main_dest}"
     assert result["options"]["directions"] == [f"{GRUND}:0:2"]
     await hass.async_block_till_done()
 
     # Only departures from that side, and the card gets the direction label.
     state = next(s for s in hass.states.async_all("sensor") if s.entity_id.endswith("departures"))
+    assert state.entity_id.startswith("sensor.grundschotteler_str_") and len(state.entity_id) < 60
     deps = state.attributes["departures"]
     assert deps and {d["platform_id"] for d in deps} == {f"{GRUND}:0:2"}
     assert "Gevelsberg Hbf" in state.attributes["direction"]
@@ -222,3 +225,12 @@ async def test_migrates_v01_unique_id(hass: HomeAssistant, efa, at_fixture_time)
     # v0.1 free-text filters still work.
     deps = hass.states.get(old.entity_id).attributes["departures"]
     assert {d["line"] for d in deps} <= {"U11", "107"}
+
+
+def test_short_names() -> None:
+    from custom_components.vrr_live.config_flow import _short_stop
+
+    assert _short_stop("Wetter (Ruhr), Heilkenstr.") == "Heilkenstr."
+    assert _short_stop("Essen, Hauptbahnhof") == "Essen Hauptbahnhof"
+    assert _short_stop("Bochum, Rathaus") == "Bochum Rathaus"
+    assert _short_stop("Grundschötteler Str.") == "Grundschötteler Str."
