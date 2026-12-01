@@ -1,0 +1,65 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "VRR Live",
+        "description": "Search for a stop in the VRR network (e.g. \"Essen Hbf\").",
+        "data": {
+          "query": "Stop"
+        }
+      },
+      "stop": {
+        "title": "Choose stop",
+        "data": {
+          "stop_id": "Stop"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not reach efa.vrr.de.",
+      "no_stops": "No stop found."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Filters",
+        "data": {
+          "number": "Number of departures",
+          "products": "Transport types (empty = all)",
+          "lines": "Lines, comma-separated (e.g. U11, 107)",
+          "destinations": "Destinations contain (comma-separated)",
+          "platforms": "Platforms (comma-separated)",
+          "offset": "Walking time – hide departures sooner than",
+          "hide_cancelled": "Hide cancelled departures",
+          "scan_interval": "Update interval"
+        }
+      }
+    }
+  },
+  "selector": {
+    "products": {
+      "options": {
+        "longdistance": "Long-distance (ICE/IC)",
+        "regional": "Regional trains (RE/RB)",
+        "train": "Other trains",
+        "sbahn": "S-Bahn",
+        "ubahn": "U-Bahn / Stadtbahn",
+        "tram": "Tram",
+        "schwebebahn": "Schwebebahn",
+        "bus": "Bus",
+        "ondemand": "On-demand (AST/Rufbus)",
+        "sev": "Rail replacement bus (SEV)",
+        "ferry": "Ferry",
+        "other": "Other"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "departures": {
+        "name": "Departures"
+      }
+    }
+  }
+}

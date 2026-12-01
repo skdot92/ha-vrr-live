@@ -1,0 +1,65 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "VRR Live",
+        "description": "Suche eine Haltestelle im VRR (z. B. „Essen Hbf“).",
+        "data": {
+          "query": "Haltestelle"
+        }
+      },
+      "stop": {
+        "title": "Haltestelle wählen",
+        "data": {
+          "stop_id": "Haltestelle"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "efa.vrr.de ist nicht erreichbar.",
+      "no_stops": "Keine Haltestelle gefunden."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Filter",
+        "data": {
+          "number": "Anzahl Abfahrten",
+          "products": "Verkehrsmittel (leer = alle)",
+          "lines": "Linien, kommagetrennt (z. B. U11, 107)",
+          "destinations": "Ziel enthält (kommagetrennt)",
+          "platforms": "Gleise/Bahnsteige (kommagetrennt)",
+          "offset": "Fußweg – Abfahrten ausblenden, die früher fahren als",
+          "hide_cancelled": "Ausgefallene Fahrten ausblenden",
+          "scan_interval": "Aktualisierungsintervall"
+        }
+      }
+    }
+  },
+  "selector": {
+    "products": {
+      "options": {
+        "longdistance": "Fernverkehr (ICE/IC)",
+        "regional": "Regionalverkehr (RE/RB)",
+        "train": "Sonstige Züge",
+        "sbahn": "S-Bahn",
+        "ubahn": "U-Bahn / Stadtbahn",
+        "tram": "Straßenbahn",
+        "schwebebahn": "Schwebebahn",
+        "bus": "Bus",
+        "ondemand": "Bedarfsverkehr (AST/Rufbus)",
+        "sev": "Schienenersatzverkehr (SEV)",
+        "ferry": "Fähre",
+        "other": "Sonstige"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "departures": {
+        "name": "Abfahrten"
+      }
+    }
+  }
+}
