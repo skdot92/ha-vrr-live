@@ -2,30 +2,44 @@
 
 Real-time departures for any bus, tram, U-Bahn, S-Bahn or train stop in the
 **Verkehrsverbund Rhein-Ruhr (VRR)** – Essen, Düsseldorf, Dortmund, Duisburg,
-Bochum, Wuppertal, Gelsenkirchen and the rest of the Rhein-Ruhr area.
+Bochum, Wuppertal, Hagen, Gelsenkirchen and the rest of the Rhein-Ruhr area.
 Includes a departure-board card in the spirit of the MVG Live card.
 
-> 🇩🇪 Echtzeit-Abfahrten für alle VRR-Haltestellen als Home-Assistant-Sensor –
-> inklusive Abfahrtstafel-Karte für das Dashboard.
+> 🇩🇪 **Kurz auf Deutsch:** Echtzeit-Abfahrten für alle VRR-Haltestellen in Home Assistant.
+> Haltestelle suchen, **Richtung wählen** (jede Haltestellenseite einzeln), fertig.
+> Du bekommst einen Abfahrts-Sensor, einen Sensor „Nächste Abfahrt“ für Automationen,
+> einen Störungs-Sensor und eine Abfahrtstafel-Karte, die automatisch geladen wird.
 
 Data comes from the public EFA interface behind
 [haltestellenmonitor.vrr.de](https://haltestellenmonitor.vrr.de/) (`efa.vrr.de`).
-No API key needed.
+No API key needed. Unofficial project, not affiliated with the VRR.
 
 ## Features
 
-- Set up through the UI: type a stop name, pick it from the list.
-- One sensor per stop: state = minutes until the next departure,
-  attribute `departures` = the upcoming departures (line, destination,
-  platform, planned/realtime time, delay, cancellation, disruption notes).
-- Filters per stop: transport type, lines, destination, platform,
-  walking time (hide what you can't catch anyway), hide cancelled trips.
-- Add the same stop several times with different filters
-  (e.g. "U11 towards Messe" and "all trains").
-- Lovelace card `custom:vrr-live-card` is shipped with the integration and
-  loaded automatically – no separate resource to install.
+- **UI setup with direction:** search a stop, then pick the direction(s) you
+  want. Each side of a stop is offered with where its departures go, e.g.
+  `2 · → Gevelsberg Hbf, Hagen Westerbauer Schleife (542)`.
+- **Three entities per entry:**
+  | Entity | State | Use |
+  | --- | --- | --- |
+  | `sensor.<name>_departures` | minutes to the next departure that runs | card, dashboards; attribute `departures` |
+  | `sensor.<name>_next_departure` | timestamp of the next departure that runs | automations ("leave now") |
+  | `binary_sensor.<name>_disruption` | on if one of the next departures is cancelled or late ≥ threshold | notifications |
+- **Filters:** direction, lines (picked from the lines actually served),
+  transport type (sent to the API, so busy stations still return enough),
+  destination contains / excludes, walking time, hide cancelled.
+- **Details:** platform changes ("Pl. 11 instead of 10"), delay reasons,
+  readable disruption notes, ICE/IC train numbers.
+- **Light on the public API:** all entries for the same stop share one request,
+  requests are sized to your filters, minimum interval 60 s with jitter and
+  back-off on errors. Short outages keep showing the last data for 5 minutes.
+- **Card** `custom:vrr-live-card` ships with the integration and is loaded
+  automatically. It shows the direction on every row and groups by stop side
+  when a stop has 2–4 sides.
 
 ## Installation
+
+Requires Home Assistant 2025.8 or newer.
 
 ### HACS
 
@@ -38,53 +52,93 @@ Copy `custom_components/vrr_live` into your `config/custom_components/` folder a
 
 ## Setup
 
-*Settings → Devices & services → Add integration → VRR Live*, search for your stop
-(e.g. `Essen Hbf`, `Düsseldorf Heinrich-Heine-Allee`) and select it.
-Filters live under the entry's **Configure** button.
+*Settings → Devices & services → Add integration → VRR Live*:
+
+1. Search for your stop (e.g. `Essen Hbf`, `Grundschötteler Str`).
+2. Pick it from the list (transport types are shown next to each stop).
+3. Pick one or more directions – or none for all. Optionally give it a name.
+
+Add the same stop again for the other direction or a different filter; both
+entries share one API request.
+
+Under **Configure** you can change:
 
 | Option | Meaning |
 | --- | --- |
 | Number of departures | How many departures the sensor keeps (1–30) |
-| Transport types | ICE/IC, RE/RB, S-Bahn, U-Bahn/Stadtbahn, Tram, Schwebebahn, Bus, AST/Rufbus, SEV … (empty = all) |
-| Lines | Comma-separated, e.g. `U11, 107, SB16` |
-| Destinations | Destination contains one of these, e.g. `Messe, Bredeney` |
-| Platforms | e.g. `1, 2` or `Gleis 4` |
+| Direction(s) | Stop sides to include (empty = all) |
+| Lines | Pick from the lines currently served, or type one (empty = all) |
+| Transport types | ICE/IC, RE/RB, S-Bahn, U-Bahn/Stadtbahn, Tram, Schwebebahn, Bus, TaxiBus/AST, SEV … |
+| Destination contains / excludes | Comma-separated text, e.g. `Messe` / `Schleife` |
 | Walking time | Hide departures leaving sooner than *n* minutes |
-| Hide cancelled | Drop cancelled trips instead of showing them struck through |
-| Update interval | Seconds between API polls (≥ 30, default 60) |
+| Hide cancelled | Otherwise shown struck through (the state always skips them) |
+| Delay threshold | When the disruption sensor turns on (default 5 min) |
+| Update interval | Seconds between requests (≥ 60, default 60) |
 
 ## Card
 
 ```yaml
 type: custom:vrr-live-card
-entity: sensor.essen_hauptbahnhof_departures
+entity: sensor.hagen_grundschotteler_str_departures
 # optional
-title: Essen Hbf
+title: Bus to town
 max_entries: 8
-show_platform: true      # default true
-show_clock_time: false   # "10:42" instead of "5 min"
-show_infos: true         # first disruption note under the destination
+group_by_direction: auto   # auto | always | never
+show_platform: true
+show_clock_time: false     # "10:42" instead of "5 min"
+show_infos: true           # platform change, delay reason or disruption note
 hide_header: false
 ```
 
 The card also has a visual editor and appears in the card picker as *VRR Live*.
 
-## Using the data in templates
+## Automations
 
-```jinja
-{% set d = state_attr('sensor.essen_hauptbahnhof_departures', 'departures')[0] %}
-{{ d.line }} → {{ d.destination }} in {{ d.minutes }} min{% if d.delay %} (+{{ d.delay }}){% endif %}
+Notify when the next bus in your direction is cancelled or late:
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.hagen_grundschotteler_str_disruption
+    to: "on"
+actions:
+  - action: notify.mobile_app_phone
+    data:
+      message: >
+        {% set p = state_attr('binary_sensor.hagen_grundschotteler_str_disruption', 'problems')[0] %}
+        {{ p.line }} → {{ p.destination }}: {{ 'fällt aus' if p.cancelled else '+' ~ p.delay ~ ' min' }}
 ```
 
-Each departure has: `line`, `destination`, `product`, `product_name`, `platform`,
-`planned`, `estimated`, `time`, `minutes`, `delay`, `cancelled`, `realtime`, `infos`.
+"Leave now" 8 minutes before the next departure:
 
-## Notes
+```yaml
+triggers:
+  - trigger: template
+    value_template: >
+      {{ states('sensor.hagen_grundschotteler_str_next_departure') | as_datetime
+         - timedelta(minutes=8) <= now() }}
+```
 
-- This is an unofficial project and not affiliated with the VRR.
-  Please keep the update interval reasonable.
-- The EFA backend also covers stops outside VRR (it is a nationwide DELFI
-  instance), so stops in the rest of NRW usually work too.
+Each item in the `departures` attribute has: `line`, `destination`, `direction`,
+`product`, `platform`, `platform_id`, `planned_platform`, `platform_changed`,
+`planned`, `estimated`, `time`, `minutes`, `delay`, `delay_reason`,
+`cancelled`, `realtime`, `infos`.
+
+## How is this different from …?
+
+[OpenPublicTransport](https://github.com/NerdySoftPaw/openpublictransport) and
+[ha-db_infoscreen](https://github.com/FaserF/ha-db_infoscreen) cover VRR as one
+of many networks. VRR Live does one network in depth: per-direction setup from
+real data, shared requests per stop, VRR specifics (TaxiBus vs. Schwebebahn,
+SEV, platform changes) and a card that ships with it.
+
+## Development
+
+```bash
+python3.13 -m venv .venv && .venv/bin/pip install pytest-homeassistant-custom-component pytest-cov
+.venv/bin/pytest            # offline tests on recorded API responses
+.venv/bin/pytest -m live    # one smoke test against efa.vrr.de
+```
 
 ## License
 

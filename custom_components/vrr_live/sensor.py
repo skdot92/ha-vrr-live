@@ -1,21 +1,20 @@
-"""Departure sensor for VRR Live."""
+"""Departure sensors for VRR Live."""
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from typing import Any
 
-from homeassistant.components.sensor import SensorEntity
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.const import UnitOfTime
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.event import async_track_time_interval
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import VrrConfigEntry
-from .const import CONF_STOP_ID, CONF_STOP_NAME, DOMAIN
-from .coordinator import VrrCoordinator
+from .api import Departure
+from .entity import VrrEntity
+
+PARALLEL_UPDATES = 0
 
 ICONS = {
     "longdistance": "mdi:train",
@@ -26,7 +25,7 @@ ICONS = {
     "tram": "mdi:tram",
     "schwebebahn": "mdi:gondola",
     "bus": "mdi:bus",
-    "ondemand": "mdi:bus-clock",
+    "ondemand": "mdi:taxi",
     "sev": "mdi:bus-alert",
     "ferry": "mdi:ferry",
 }
@@ -37,60 +36,82 @@ async def async_setup_entry(
     entry: VrrConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    async_add_entities([VrrDepartureSensor(entry.runtime_data, entry)])
+    data = entry.runtime_data
+    async_add_entities(
+        [
+            DeparturesSensor(data.coordinator, data.profile, entry, "departures"),
+            NextDepartureSensor(data.coordinator, data.profile, entry, "next_departure"),
+        ]
+    )
 
 
-class VrrDepartureSensor(CoordinatorEntity[VrrCoordinator], SensorEntity):
-    """State = minutes until the next (filtered) departure."""
+def _next(deps: list[Departure]) -> Departure | None:
+    return next((d for d in deps if not d.cancelled), None)
 
-    _attr_has_entity_name = True
-    _attr_translation_key = "departures"
+
+class DeparturesSensor(VrrEntity, SensorEntity):
+    """State = minutes until the next departure that actually runs."""
+
     _attr_native_unit_of_measurement = UnitOfTime.MINUTES
-    _attr_attribution = "Daten: Verkehrsverbund Rhein-Ruhr (VRR), efa.vrr.de"
-    # Keep the recorder database small; the list changes every poll.
-    _unrecorded_attributes = frozenset({"departures"})
+    _attr_device_class = SensorDeviceClass.DURATION
+    # Keep the recorder small; the list changes every poll.
+    _unrecorded_attributes = frozenset({"departures", "directions", "fetched_at"})
 
-    def __init__(self, coordinator: VrrCoordinator, entry: VrrConfigEntry) -> None:
-        super().__init__(coordinator)
-        stop_id = entry.data[CONF_STOP_ID]
-        self._attr_unique_id = f"{stop_id}_{entry.entry_id}"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)},
-            name=entry.data.get(CONF_STOP_NAME, stop_id),
-            manufacturer="VRR",
-            model="Haltestelle",
-            entry_type=DeviceEntryType.SERVICE,
-            configuration_url="https://haltestellenmonitor.vrr.de/",
-        )
+    def _compute(self, now: datetime) -> Any:
+        shown = self.departures(now)
+        nxt = _next(self.departures(now, include_cancelled=False))
+        self._attr_native_value = max(nxt.minutes(now), 0) if nxt else None
+        self._attr_icon = ICONS.get(nxt.product, "mdi:bus-clock") if nxt else "mdi:bus-clock"
 
-    async def async_added_to_hass(self) -> None:
-        await super().async_added_to_hass()
-        # Count minutes down between API polls.
-        self.async_on_remove(
-            async_track_time_interval(self.hass, self._tick, timedelta(seconds=30))
-        )
-
-    @callback
-    def _tick(self, _now: datetime) -> None:
-        self.async_write_ha_state()
-
-    @property
-    def native_value(self) -> int | None:
-        deps = self.coordinator.filtered()
-        return max(deps[0].minutes(), 0) if deps else None
-
-    @property
-    def icon(self) -> str:
-        deps = self.coordinator.filtered()
-        return ICONS.get(deps[0].product, "mdi:bus-clock") if deps else "mdi:bus-clock"
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        now = datetime.now(timezone.utc)
-        c = self.coordinator
-        return {
-            "stop_id": c.stop_id,
-            "stop_name": c.data.stop_name if c.data else None,
-            "offset": c.offset,
-            "departures": [d.as_dict(now) for d in c.filtered(now)],
+        data = self.coordinator.data
+        directions = []
+        if data:
+            wanted = self.profile.directions or {d.platform_id for d in shown}
+            directions = [
+                {"id": d.id, "platform": d.platform, "destinations": d.destinations[:4]}
+                for d in data.directions
+                if d.id in wanted
+            ]
+        self._attr_extra_state_attributes = {
+            "stop_id": self.coordinator.stop_id,
+            "stop_name": data.stop_name if data else None,
+            "direction": " / ".join(
+                ", ".join(d["destinations"][:2]) for d in directions
+            )
+            if self.profile.directions
+            else None,
+            "offset": self.profile.offset,
+            "fetched_at": data.fetched_at.isoformat() if data else None,
+            "directions": directions,
+            "departures": [d.as_dict(now) for d in shown],
         }
+        return (
+            self._attr_native_value,
+            tuple((d.line, d.destination, d.time, d.cancelled, d.platform, d.minutes(now)) for d in shown),
+        )
+
+
+class NextDepartureSensor(VrrEntity, SensorEntity):
+    """Timestamp of the next departure that actually runs – handy for automations."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def _compute(self, now: datetime) -> Any:
+        nxt = _next(self.departures(now, include_cancelled=False))
+        self._attr_native_value = nxt.time if nxt else None
+        self._attr_icon = ICONS.get(nxt.product, "mdi:clock-outline") if nxt else "mdi:clock-outline"
+        self._attr_extra_state_attributes = (
+            {
+                "line": nxt.line,
+                "destination": nxt.destination,
+                "direction": nxt.destination,
+                "platform": nxt.platform,
+                "platform_changed": nxt.platform_changed,
+                "planned": nxt.planned.isoformat(),
+                "delay": nxt.delay,
+                "delay_reason": nxt.delay_reason,
+            }
+            if nxt
+            else {}
+        )
+        return (self._attr_native_value, tuple(self._attr_extra_state_attributes.items()))

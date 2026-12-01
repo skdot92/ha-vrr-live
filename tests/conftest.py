@@ -1,16 +1,106 @@
-"""Give the integration a real network session (the HA test harness blocks DNS)."""
+"""Shared fixtures.
 
+Default tests are offline: ``VrrClient._get`` is replaced by recorded EFA
+responses from ``tests/fixtures``. Tests marked ``live`` talk to efa.vrr.de.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+import json
+from pathlib import Path
+import socket
 from unittest.mock import patch
 
 import aiohttp
-import socket
-
 import pytest
 import pytest_socket
 
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def load(name: str) -> dict:
+    return json.loads((FIXTURES / f"{name}.json").read_text())
+
+
+DM = {
+    "de:05113:9289": "dm_essen_hbf",
+    "de:05914:2040": "dm_grundschoetteler",
+    "de:05513:4662": "dm_buer_rathaus",
+}
+SF = {"essen hbf": "sf_essen_hbf", "grundschötteler str": "sf_grundschoetteler"}
+
+
+class FakeEfa:
+    """Routes requests to fixtures and records them."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict]] = []
+        self.fail: Exception | None = None
+
+    async def __call__(self, client, endpoint: str, params: dict) -> dict:
+        self.calls.append((endpoint, dict(params)))
+        if self.fail:
+            raise self.fail
+        if endpoint == "XML_DM_REQUEST":
+            data = load(DM.get(params["name_dm"], "dm_invalid"))["response"]
+            return _apply_server_filters(data, params)
+        return load(SF.get(params["name_sf"].casefold(), "dm_invalid"))["response"]
+
+    def dm_calls(self) -> list[dict]:
+        return [p for e, p in self.calls if e == "XML_DM_REQUEST"]
+
+
+def _apply_server_filters(data: dict, params: dict) -> dict:
+    """Mimic includedMeans/inclMOT_x and limit like the real EFA does."""
+    events = data.get("stopEvents") or []
+    mots = {int(k.split("_")[1]) for k in params if k.startswith("inclMOT_")}
+    if mots:
+        events = [e for e in events if e["transportation"]["product"]["class"] in mots]
+    return {**data, "stopEvents": events[: int(params.get("limit", 40))]}
+
+
+@pytest.fixture
+def efa():
+    fake = FakeEfa()
+
+    async def _get(self, endpoint, params):
+        return await fake(self, endpoint, params)
+
+    with patch("custom_components.vrr_live.api.VrrClient._get", _get):
+        yield fake
+
+
+@pytest.fixture
+def at_fixture_time(freezer):
+    """Freeze time to when the Essen Hbf fixture was recorded."""
+    freezer.move_to(datetime.fromisoformat(load("dm_essen_hbf")["fetched_at"]))
+    return freezer
+
 
 @pytest.fixture(autouse=True)
+def auto_enable_custom_integrations(enable_custom_integrations):
+    yield
+
+
+# --- live tests ----------------------------------------------------------------
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "live: talks to the real efa.vrr.de API")
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_runtest_setup(item):
+    """The HA plugin locks sockets to 127.0.0.1; open them for live tests only."""
+    if item.get_closest_marker("live"):
+        pytest_socket.enable_socket()
+        socket.socket.connect = pytest_socket._true_connect
+
+
+@pytest.fixture
 async def real_session():
+    """A real aiohttp session (the HA test harness mocks DNS)."""
     session = aiohttp.ClientSession(
         connector=aiohttp.TCPConnector(resolver=aiohttp.ThreadedResolver())
     )
@@ -20,10 +110,3 @@ async def real_session():
     ):
         yield session
     await session.close()
-
-
-@pytest.hookimpl(trylast=True)
-def pytest_runtest_setup():
-    """Runs after the HA plugin locked sockets to 127.0.0.1 – these tests are live."""
-    pytest_socket.enable_socket()
-    socket.socket.connect = pytest_socket._true_connect

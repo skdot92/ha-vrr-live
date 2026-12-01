@@ -1,4 +1,4 @@
-"""Config flow for VRR Live: search a stop, pick it, then tune filters in options."""
+"""Config flow: search a stop → pick it → pick direction(s). Filters live in options."""
 
 from __future__ import annotations
 
@@ -6,7 +6,12 @@ from typing import Any
 
 import voluptuous as vol
 
-from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlowWithReload,
+)
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
@@ -21,18 +26,21 @@ from homeassistant.helpers.selector import (
     TextSelector,
 )
 
-from .api import PRODUCTS, Stop, VrrApiError, VrrClient
+from .api import PRODUCTS, Direction, Stop, VrrApiError, VrrClient, directions_from, _line_sort
 from .const import (
+    CONF_DELAY_THRESHOLD,
     CONF_DESTINATIONS,
+    CONF_DIRECTIONS,
+    CONF_EXCLUDE_DESTINATIONS,
     CONF_HIDE_CANCELLED,
     CONF_LINES,
     CONF_NUMBER,
     CONF_OFFSET,
-    CONF_PLATFORMS,
     CONF_PRODUCTS,
     CONF_SCAN_INTERVAL,
     CONF_STOP_ID,
     CONF_STOP_NAME,
+    DEFAULT_DELAY_THRESHOLD,
     DEFAULT_NUMBER,
     DEFAULT_OFFSET,
     DEFAULT_SCAN_INTERVAL,
@@ -41,20 +49,52 @@ from .const import (
 )
 
 CONF_QUERY = "query"
+CONF_NAME = "name"
+DISCOVERY_LIMIT = 150
+
+
+async def _discover(client: VrrClient, stop_id: str) -> tuple[list[Direction], list[str]]:
+    """Directions (stop sides) and lines currently served at a stop."""
+    _, departures = await client.get_departures(stop_id, DISCOVERY_LIMIT)
+    lines = sorted({d.line for d in departures}, key=_line_sort)
+    return directions_from(departures), lines
+
+
+def _direction_options(directions: list[Direction], selected: list[str]) -> list[SelectOptionDict]:
+    options = [SelectOptionDict(value=d.id, label=d.label) for d in directions]
+    known = {d.id for d in directions}
+    # Keep earlier choices selectable even if nothing leaves there right now.
+    options += [SelectOptionDict(value=s, label=s) for s in selected if s not in known]
+    return options
+
+
+def _title(stop: str, directions: list[Direction], selected: list[str]) -> str:
+    chosen = [d for d in directions if d.id in selected]
+    if not chosen:
+        return stop
+    dests = []
+    for d in chosen:
+        dests += [x for x in d.destinations[:2] if x not in dests]
+    return f"{stop} → {', '.join(dests[:3])}"
 
 
 class VrrLiveConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
+    MINOR_VERSION = 2
 
     def __init__(self) -> None:
         self._stops: dict[str, Stop] = {}
+        self._stop: Stop | None = None
+        self._directions: list[Direction] = []
+
+    def _client(self) -> VrrClient:
+        return VrrClient(async_get_clientsession(self.hass))
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            client = VrrClient(async_get_clientsession(self.hass))
             try:
-                stops = await client.search_stops(user_input[CONF_QUERY])
+                stops = await self._client().search_stops(user_input[CONF_QUERY])
             except VrrApiError:
                 errors["base"] = "cannot_connect"
             else:
@@ -71,15 +111,15 @@ class VrrLiveConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_stop(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
-            stop = self._stops[user_input[CONF_STOP_ID]]
-            # Same stop may be added several times with different filters,
-            # so no unique_id/abort here.
-            return self.async_create_entry(
-                title=stop.name,
-                data={CONF_STOP_ID: stop.id, CONF_STOP_NAME: stop.name},
-                options={CONF_NUMBER: DEFAULT_NUMBER},
+            self._stop = self._stops[user_input[CONF_STOP_ID]]
+            return await self.async_step_direction()
+        options = [
+            SelectOptionDict(
+                value=s.id,
+                label=f"{s.name} ({', '.join(s.products)})" if s.products else s.name,
             )
-        options = [SelectOptionDict(value=s.id, label=s.name) for s in self._stops.values()]
+            for s in self._stops.values()
+        ]
         return self.async_show_form(
             step_id="stop",
             data_schema=vol.Schema(
@@ -91,24 +131,93 @@ class VrrLiveConfigFlow(ConfigFlow, domain=DOMAIN):
             ),
         )
 
+    async def async_step_direction(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        assert self._stop is not None
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            selected = user_input.get(CONF_DIRECTIONS) or []
+            title = (user_input.get(CONF_NAME) or "").strip() or _title(
+                self._stop.name, self._directions, selected
+            )
+            # The same stop may be added several times (e.g. one entry per
+            # direction), so no unique_id / abort here.
+            return self.async_create_entry(
+                title=title,
+                data={CONF_STOP_ID: self._stop.id, CONF_STOP_NAME: self._stop.name},
+                options={CONF_NUMBER: DEFAULT_NUMBER, CONF_DIRECTIONS: selected},
+            )
+
+        try:
+            self._directions, _ = await _discover(self._client(), self._stop.id)
+        except VrrApiError:
+            errors["base"] = "cannot_connect"
+            self._directions = []
+
+        schema: dict = {}
+        if self._directions:
+            schema[vol.Optional(CONF_DIRECTIONS)] = SelectSelector(
+                SelectSelectorConfig(
+                    options=_direction_options(self._directions, []),
+                    multiple=True,
+                    mode=SelectSelectorMode.LIST,
+                )
+            )
+        schema[vol.Optional(CONF_NAME)] = TextSelector()
+        return self.async_show_form(
+            step_id="direction",
+            data_schema=vol.Schema(schema),
+            errors=errors,
+            description_placeholders={"stop": self._stop.name},
+        )
+
     @staticmethod
     @callback
-    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+    def async_get_options_flow(config_entry: ConfigEntry) -> VrrLiveOptionsFlow:
         return VrrLiveOptionsFlow()
 
 
-class VrrLiveOptionsFlow(OptionsFlow):
+class VrrLiveOptionsFlow(OptionsFlowWithReload):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
+            # Cleared fields are omitted by the frontend – that means "no filter".
             return self.async_create_entry(data=user_input)
 
-        o = self.config_entry.options
+        opts = dict(self.config_entry.options)
+        client = VrrClient(async_get_clientsession(self.hass))
+        try:
+            directions, lines = await _discover(client, self.config_entry.data[CONF_STOP_ID])
+        except VrrApiError:
+            directions, lines = [], []
+        selected_dirs = list(opts.get(CONF_DIRECTIONS) or [])
+        selected_lines = opts.get(CONF_LINES) or []
+        if isinstance(selected_lines, str):  # v0.1 stored a comma-separated string
+            selected_lines = [l.strip() for l in selected_lines.split(",") if l.strip()]
+            opts[CONF_LINES] = selected_lines
+        line_options = lines + [l for l in selected_lines if l not in lines]
+
         schema = vol.Schema(
             {
-                vol.Required(CONF_NUMBER, default=o.get(CONF_NUMBER, DEFAULT_NUMBER)): NumberSelector(
+                vol.Required(CONF_NUMBER, default=DEFAULT_NUMBER): NumberSelector(
                     NumberSelectorConfig(min=1, max=30, mode=NumberSelectorMode.BOX)
                 ),
-                vol.Optional(CONF_PRODUCTS, default=o.get(CONF_PRODUCTS, [])): SelectSelector(
+                vol.Optional(CONF_DIRECTIONS): SelectSelector(
+                    SelectSelectorConfig(
+                        options=_direction_options(directions, selected_dirs),
+                        multiple=True,
+                        mode=SelectSelectorMode.LIST,
+                    )
+                ),
+                vol.Optional(CONF_LINES): SelectSelector(
+                    SelectSelectorConfig(
+                        options=line_options,
+                        multiple=True,
+                        custom_value=True,
+                        mode=SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional(CONF_PRODUCTS): SelectSelector(
                     SelectSelectorConfig(
                         options=PRODUCTS,
                         multiple=True,
@@ -116,20 +225,22 @@ class VrrLiveOptionsFlow(OptionsFlow):
                         translation_key="products",
                     )
                 ),
-                vol.Optional(CONF_LINES, default=o.get(CONF_LINES, "")): TextSelector(),
-                vol.Optional(CONF_DESTINATIONS, default=o.get(CONF_DESTINATIONS, "")): TextSelector(),
-                vol.Optional(CONF_PLATFORMS, default=o.get(CONF_PLATFORMS, "")): TextSelector(),
-                vol.Required(CONF_OFFSET, default=o.get(CONF_OFFSET, DEFAULT_OFFSET)): NumberSelector(
+                vol.Optional(CONF_DESTINATIONS): TextSelector(),
+                vol.Optional(CONF_EXCLUDE_DESTINATIONS): TextSelector(),
+                vol.Required(CONF_OFFSET, default=DEFAULT_OFFSET): NumberSelector(
                     NumberSelectorConfig(
                         min=0, max=120, unit_of_measurement="min", mode=NumberSelectorMode.BOX
                     )
                 ),
+                vol.Required(CONF_HIDE_CANCELLED, default=False): BooleanSelector(),
                 vol.Required(
-                    CONF_HIDE_CANCELLED, default=o.get(CONF_HIDE_CANCELLED, False)
-                ): BooleanSelector(),
-                vol.Required(
-                    CONF_SCAN_INTERVAL, default=o.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+                    CONF_DELAY_THRESHOLD, default=DEFAULT_DELAY_THRESHOLD
                 ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=1, max=60, unit_of_measurement="min", mode=NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Required(CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTERVAL): NumberSelector(
                     NumberSelectorConfig(
                         min=MIN_SCAN_INTERVAL,
                         max=3600,
@@ -139,4 +250,7 @@ class VrrLiveOptionsFlow(OptionsFlow):
                 ),
             }
         )
-        return self.async_show_form(step_id="init", data_schema=schema)
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(schema, opts),
+        )
