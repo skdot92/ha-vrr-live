@@ -15,6 +15,7 @@ from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.typing import ConfigType
 
 from .api import VERSION
+from .services import async_register_services
 from .const import CARD_URL, CONF_STOP_ID, DOMAIN
 from .coordinator import (
     Profile,
@@ -37,7 +38,8 @@ type VrrConfigEntry = ConfigEntry[VrrEntryData]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Serve the bundled Lovelace card and load it on every dashboard."""
+    """Register the trip actions and serve the bundled Lovelace cards."""
+    async_register_services(hass)
     if hass.http is not None:
         card = Path(__file__).parent / "frontend" / "vrr-live-card.js"
         await hass.http.async_register_static_paths(

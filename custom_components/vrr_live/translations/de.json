@@ -98,5 +98,61 @@
         "name": "Störung"
       }
     }
+  },
+  "services": {
+    "search_location": {
+      "name": "Ort suchen",
+      "description": "Haltestellen, Adressen und Orte im VRR finden (für die Fahrt-planen-Karte).",
+      "fields": {
+        "query": {
+          "name": "Suche",
+          "description": "Haltestelle, Adresse oder Ort, z. B. „Essen Rüttenscheider Straße 1“."
+        },
+        "limit": {
+          "name": "Anzahl",
+          "description": "Maximale Anzahl Treffer."
+        }
+      }
+    },
+    "plan_trip": {
+      "name": "Fahrt planen",
+      "description": "Verbindungen mit Umstiegen, Gleisen, Fußwegen und Echtzeit-Verspätungen finden.",
+      "fields": {
+        "origin": {
+          "name": "Von",
+          "description": "Ein VRR-Live-Sensor (dessen Haltestelle wird genutzt), eine Haltestellen-ID oder ein Haltestellenname."
+        },
+        "destination": {
+          "name": "Nach",
+          "description": "Adresse, Haltestelle oder Ort – oder eine Orts-ID aus „Ort suchen“."
+        },
+        "time": {
+          "name": "Zeit",
+          "description": "Leer lassen für jetzt."
+        },
+        "arrive_by": {
+          "name": "Ankunftszeit",
+          "description": "Die Zeit als Ankunfts- statt Abfahrtszeit verwenden."
+        },
+        "results": {
+          "name": "Verbindungen",
+          "description": "Anzahl der Verbindungen (1–8)."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "not_a_vrr_entity": {
+      "message": "{entity} ist kein VRR-Live-Sensor."
+    },
+    "location_not_found": {
+      "message": "Kein Ort für „{query}“ gefunden ({field})."
+    },
+    "no_trip": {
+      "message": "Keine Verbindung gefunden: {error}"
+    },
+    "api_error": {
+      "message": "VRR nicht erreichbar: {error}"
+    }
   }
 }

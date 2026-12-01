@@ -13,6 +13,7 @@ import html
 import logging
 import re
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import aiohttp
 
@@ -280,6 +281,69 @@ class VrrClient:
             departures.append(dep)
         return stop_name, departures
 
+    async def search_locations(self, query: str, limit: int = 10) -> list[Location]:
+        data = await self._get(
+            "XML_STOPFINDER_REQUEST",
+            {"type_sf": "any", "name_sf": query, "locationServerActive": 1},
+        )
+        locations = [l for l in _l(data.get("locations")) if isinstance(l, dict) and l.get("id")]
+        result = []
+        for loc in sorted(locations, key=lambda l: -(l.get("matchQuality") or 0)):
+            kind = LOCATION_TYPES.get(loc.get("type", ""))
+            if kind is None:
+                continue
+            result.append(
+                Location(
+                    id=loc["id"],
+                    name=loc.get("name") or loc["id"],
+                    type=kind,
+                    locality=_d(loc.get("parent")).get("name"),
+                )
+            )
+            if len(result) >= limit:
+                break
+        return result
+
+
+    async def plan_trip(
+        self,
+        origin: str,
+        destination: str,
+        when: datetime | None = None,
+        arrive_by: bool = False,
+        count: int = 4,
+    ) -> list[Journey]:
+        """Journeys from ``origin`` to ``destination`` (both EFA location ids)."""
+        params: dict[str, Any] = {
+            "type_origin": "any",
+            "name_origin": origin,
+            "type_destination": "any",
+            "name_destination": destination,
+            "locationServerActive": 1,
+            "useRealtime": 1,
+            "calcNumberOfTrips": max(1, min(count, 8)),
+            "genC": 0,
+        }
+        if when is not None:
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=timezone.utc)
+            local = when.astimezone(ZoneInfo(LOCAL_TZ))
+            params["itdDate"] = local.strftime("%Y%m%d")
+            params["itdTime"] = local.strftime("%H%M")
+            params["itdTripDateTimeDepArr"] = "arr" if arrive_by else "dep"
+        data = await self._get("XML_TRIP_REQUEST2", params)
+
+        journeys = [j for j in map(parse_journey, _l(data.get("journeys"))) if j]
+        if not journeys:
+            errors = [
+                m.get("text") or str(m.get("code"))
+                for m in _l(data.get("systemMessages"))
+                if isinstance(m, dict) and m.get("type") == "error"
+            ]
+            if errors:
+                raise TripError("; ".join(errors))
+        return journeys
+
 
 def directions_from(departures: list[Departure]) -> list[Direction]:
     """Group departures by stop side so users can pick a direction."""
@@ -400,3 +464,214 @@ def parse_stop_event(event: Any) -> Departure | None:
         infos=infos,
         route=trans.get("description"),
     )
+
+
+# --- trip planning -------------------------------------------------------------
+
+LOCAL_TZ = "Europe/Berlin"
+FOOTPATH_CLASSES = {97, 98, 99, 100}
+LOCATION_TYPES = {
+    "stop": "stop",
+    "platform": "stop",
+    "singlehouse": "address",
+    "street": "street",
+    "poi": "poi",
+    "locality": "locality",
+    "suburb": "locality",
+    "address": "address",
+}
+_ID_PREFIXES = ("de:", "streetID:", "poiID:", "placeID:", "coord:", "suburbID:")
+
+
+def is_location_id(value: str) -> bool:
+    return value.startswith(_ID_PREFIXES)
+
+
+class TripError(VrrApiError):
+    """The trip request could not be answered (e.g. ambiguous destination)."""
+
+
+@dataclass
+class Location:
+    id: str
+    name: str
+    type: str  # stop | address | street | poi | locality
+    locality: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"id": self.id, "name": self.name, "type": self.type, "locality": self.locality}
+
+
+@dataclass
+class Leg:
+    mode: str  # product key, or "walk"
+    line: str | None
+    direction: str | None
+    origin: str
+    origin_platform: str | None
+    departure_planned: datetime | None
+    departure_estimated: datetime | None
+    destination: str
+    destination_platform: str | None
+    arrival_planned: datetime | None
+    arrival_estimated: datetime | None
+    duration: int  # minutes
+    cancelled: bool = False
+    realtime: bool = False
+    infos: list[str] = field(default_factory=list)
+
+    @property
+    def departure(self) -> datetime | None:
+        return self.departure_estimated or self.departure_planned
+
+    @property
+    def arrival(self) -> datetime | None:
+        return self.arrival_estimated or self.arrival_planned
+
+    @staticmethod
+    def _delay(planned: datetime | None, estimated: datetime | None) -> int | None:
+        if planned and estimated:
+            return round((estimated - planned).total_seconds() / 60)
+        return None
+
+    def as_dict(self) -> dict[str, Any]:
+        iso = lambda dt: dt.isoformat() if dt else None  # noqa: E731
+        return {
+            "mode": self.mode,
+            "line": self.line,
+            "direction": self.direction,
+            "origin": self.origin,
+            "origin_platform": self.origin_platform,
+            "departure": iso(self.departure),
+            "departure_planned": iso(self.departure_planned),
+            "departure_delay": self._delay(self.departure_planned, self.departure_estimated),
+            "destination": self.destination,
+            "destination_platform": self.destination_platform,
+            "arrival": iso(self.arrival),
+            "arrival_planned": iso(self.arrival_planned),
+            "arrival_delay": self._delay(self.arrival_planned, self.arrival_estimated),
+            "duration": self.duration,
+            "cancelled": self.cancelled,
+            "realtime": self.realtime,
+            "infos": self.infos,
+        }
+
+
+@dataclass
+class Journey:
+    legs: list[Leg]
+    interchanges: int
+
+    @property
+    def departure(self) -> datetime | None:
+        return self.legs[0].departure if self.legs else None
+
+    @property
+    def arrival(self) -> datetime | None:
+        return self.legs[-1].arrival if self.legs else None
+
+    def as_dict(self) -> dict[str, Any]:
+        dep, arr = self.departure, self.arrival
+        rides = [l for l in self.legs if l.mode != "walk"]
+        # A transfer is tight if the next ride leaves less than 2 min after we arrive.
+        tight = []
+        for prev, nxt in zip(self.legs, self.legs[1:]):
+            if prev.arrival and nxt.departure and nxt.mode != "walk":
+                gap = (nxt.departure - prev.arrival).total_seconds() / 60
+                if gap < 2:
+                    tight.append(nxt.origin)
+        return {
+            "departure": dep.isoformat() if dep else None,
+            "arrival": arr.isoformat() if arr else None,
+            "duration": round((arr - dep).total_seconds() / 60) if dep and arr else None,
+            "interchanges": self.interchanges,
+            "cancelled": any(l.cancelled for l in rides),
+            "max_delay": max((l._delay(l.arrival_planned, l.arrival_estimated) or 0 for l in rides), default=0),
+            "tight_transfers": tight,
+            "legs": [l.as_dict() for l in self.legs],
+        }
+
+
+def _platform(point: dict[str, Any]) -> str | None:
+    props = _d(point.get("properties"))
+    value = props.get("platformName") or props.get("platform")
+    if not value and point.get("type") == "platform":
+        value = point.get("disassembledName")
+    return str(value) if value else None
+
+
+def _point_name(point: dict[str, Any]) -> str:
+    parent = _d(point.get("parent"))
+    if point.get("type") == "platform" and parent.get("name"):
+        return parent["name"]
+    return point.get("name") or parent.get("name") or ""
+
+
+def parse_leg(leg: Any) -> Leg | None:
+    if not isinstance(leg, dict):
+        return None
+    trans = _d(leg.get("transportation"))
+    product = _d(trans.get("product"))
+    origin = _d(leg.get("origin"))
+    dest = _d(leg.get("destination"))
+    walk = product.get("class") in FOOTPATH_CLASSES or (
+        not trans and (leg.get("footPathInfo") or leg.get("interchange"))
+    )
+    status = set(_l(leg.get("realtimeStatus")))
+    status |= set(_l(_d(origin.get("properties")).get("realtimeStatus")))
+    cancelled = bool(leg.get("isCancelled")) or bool(
+        status & {"TRIP_CANCELLED", "DEPARTURE_CANCELLED"}
+    )
+
+    line = None
+    if not walk:
+        line = trans.get("disassembledName")
+        if not line:
+            props = _d(trans.get("properties"))
+            if props.get("trainType") and props.get("trainNumber"):
+                line = f"{props['trainType']} {props['trainNumber']}"
+            else:
+                line = trans.get("number") or trans.get("name")
+
+    infos: list[str] = []
+    for info in _l(leg.get("infos")):
+        for link in _l(_d(info).get("infoLinks")):
+            text = _info_text(_d(link))
+            if text and text not in infos:
+                infos.append(text)
+
+    return Leg(
+        mode="walk" if walk else _product_key(product, trans),
+        line=str(line) if line else None,
+        direction=None if walk else (_d(trans.get("destination")).get("name") or None),
+        origin=_point_name(origin),
+        origin_platform=None if walk else _platform(origin),
+        departure_planned=_parse(origin.get("departureTimePlanned")),
+        departure_estimated=_parse(origin.get("departureTimeEstimated")),
+        destination=_point_name(dest),
+        destination_platform=None if walk else _platform(dest),
+        arrival_planned=_parse(dest.get("arrivalTimePlanned")),
+        arrival_estimated=_parse(dest.get("arrivalTimeEstimated")),
+        duration=round((leg.get("duration") or 0) / 60),
+        cancelled=cancelled,
+        realtime=bool(leg.get("isRealtimeControlled")),
+        infos=infos,
+    )
+
+
+def parse_journey(journey: Any) -> Journey | None:
+    if not isinstance(journey, dict):
+        return None
+    legs = []
+    for raw in _l(journey.get("legs")):
+        try:
+            leg = parse_leg(raw)
+        except (KeyError, TypeError, AttributeError, ValueError) as err:
+            _LOGGER.debug("Skipping unparsable leg: %s", err)
+            return None
+        if leg is not None:
+            legs.append(leg)
+    if not legs:
+        return None
+    rides = sum(1 for l in legs if l.mode != "walk")
+    return Journey(legs, int(journey.get("interchanges") or max(rides - 1, 0)))

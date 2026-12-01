@@ -286,9 +286,442 @@ const STYLE = `
   .empty { padding:16px; color: var(--secondary-text-color); text-align:center; }
 `;
 
+/* ------------------------------------------------------------------------------
+ * Trip planner card: fixed start stop, destination with suggestions, favourites.
+ * ---------------------------------------------------------------------------- */
+
+const TT = {
+  de: {
+    title: "Fahrt planen", from: "ab", to: "Ziel: Adresse, Haltestelle oder Ort", now: "Jetzt", dep: "Abfahrt", arr: "Ankunft",
+    search: "Suchen", searching: "Suche Verbindungen …", none: "Keine Verbindung gefunden", min: "Min.",
+    transfers: (n) => (n === 0 ? "direkt" : n === 1 ? "1 Umstieg" : `${n} Umstiege`),
+    walk: "Fußweg", platform: "Gl.", stop: "Steig", cancelled: "Fällt aus", tight: "knapper Umstieg",
+    towards: "Richtung", later: "Später", arrdelay: "Ankunft", noorigin: "Start fehlt: entity oder origin setzen",
+    types: { stop: "mdi:bus-stop", address: "mdi:home-outline", street: "mdi:road-variant", poi: "mdi:map-marker-star-outline", locality: "mdi:city-variant-outline" },
+  },
+  en: {
+    title: "Plan a trip", from: "from", to: "To: address, stop or place", now: "Now", dep: "Depart", arr: "Arrive",
+    search: "Search", searching: "Searching connections …", none: "No connection found", min: "min",
+    transfers: (n) => (n === 0 ? "direct" : n === 1 ? "1 change" : `${n} changes`),
+    walk: "Walk", platform: "Pl.", stop: "Bay", cancelled: "Cancelled", tight: "tight change",
+    towards: "towards", later: "Later", arrdelay: "Arrival", noorigin: "No start: set entity or origin",
+    types: { stop: "mdi:bus-stop", address: "mdi:home-outline", street: "mdi:road-variant", poi: "mdi:map-marker-star-outline", locality: "mdi:city-variant-outline" },
+  },
+};
+
+class VrrTripCard extends HTMLElement {
+  static getStubConfig(hass) {
+    const entity = Object.keys(hass.states).find(
+      (e) => e.startsWith("sensor.") && hass.states[e].attributes.stop_id && Array.isArray(hass.states[e].attributes.departures)
+    );
+    return { entity: entity || "", favorites: [] };
+  }
+
+  static getConfigForm() {
+    return {
+      schema: [
+        { name: "entity", selector: { entity: { filter: { integration: "vrr_live", domain: "sensor" } } } },
+        { name: "title", selector: { text: {} } },
+        { name: "results", selector: { number: { min: 1, max: 8, mode: "box" } } },
+        { name: "favorites", selector: { object: {} } },
+      ],
+    };
+  }
+
+  setConfig(config) {
+    if (!config || (!config.entity && !config.origin)) throw new Error("entity or origin is required");
+    if (config.favorites && !Array.isArray(config.favorites)) throw new Error("favorites must be a list");
+    this._config = { results: 4, favorites: [], ...config };
+    this._state = this._state || { dest: null, mode: "now", time: "", journeys: null, open: -1, busy: false, error: "", label: "" };
+    this._built = false;
+    this._build();
+  }
+
+  set hass(hass) {
+    const first = !this._hass;
+    this._hass = hass;
+    if (first || !this._built) this._build();
+    else this._renderHeader();
+  }
+
+  getCardSize() {
+    return 3 + (this._state?.journeys?.length || 0) * 2;
+  }
+
+  getGridOptions() {
+    return { columns: 12, min_columns: 6, rows: "auto" };
+  }
+
+  _t(key) {
+    const lang = (this._hass?.locale?.language || this._hass?.language || "en").slice(0, 2);
+    return (TT[lang] || TT.en)[key];
+  }
+
+  _origin() {
+    const cfg = this._config;
+    if (cfg.origin) return cfg.origin;
+    return cfg.entity;
+  }
+
+  _originName() {
+    const st = this._config.entity && this._hass?.states[this._config.entity];
+    return st?.attributes?.stop_name || this._config.origin || "";
+  }
+
+  _clock(value) {
+    const dt = new Date(value);
+    if (!Number.isFinite(dt.getTime())) return "";
+    const opts = { hour: "2-digit", minute: "2-digit" };
+    if (this._hass?.locale?.time_zone === "server" && this._hass?.config?.time_zone) opts.timeZone = this._hass.config.time_zone;
+    try {
+      return dt.toLocaleTimeString(this._hass?.locale?.language || undefined, opts);
+    } catch (e) {
+      return dt.toISOString().slice(11, 16);
+    }
+  }
+
+  // -- static shell (built once, so typing is never interrupted) -------------
+  _build() {
+    if (!this._config || !this._hass) return;
+    if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+    const favs = (this._config.favorites || [])
+      .map(
+        (f, i) =>
+          `<button class="fav" data-i="${i}"><ha-icon icon="${esc(f.icon || "mdi:star-outline")}"></ha-icon>${esc(f.name || f.destination)}</button>`
+      )
+      .join("");
+    this.shadowRoot.innerHTML = `
+      <style>${STYLE}${TRIP_STYLE}</style>
+      <ha-card>
+        <div class="header"><ha-icon icon="mdi:map-search-outline"></ha-icon><div><div class="title"></div><div class="sub"></div></div></div>
+        ${favs ? `<div class="favs">${favs}</div>` : ""}
+        <div class="form">
+          <div class="field">
+            <input class="dest" type="text" autocomplete="off" placeholder="${esc(this._t("to"))}" />
+            <div class="suggest" hidden></div>
+          </div>
+          <div class="when">
+            <select class="mode">
+              <option value="now">${this._t("now")}</option>
+              <option value="dep">${this._t("dep")}</option>
+              <option value="arr">${this._t("arr")}</option>
+            </select>
+            <input class="time" type="time" hidden />
+            <button class="go"><ha-icon icon="mdi:magnify"></ha-icon>${this._t("search")}</button>
+          </div>
+        </div>
+        <div class="status"></div>
+        <div class="results"></div>
+      </ha-card>`;
+    const $ = (s) => this.shadowRoot.querySelector(s);
+    this._el = { input: $(".dest"), suggest: $(".suggest"), mode: $(".mode"), time: $(".time"), status: $(".status"), results: $(".results") };
+
+    this._el.input.value = this._state.label || "";
+    this._el.mode.value = this._state.mode;
+    this._el.time.value = this._state.time;
+    this._el.time.hidden = this._state.mode === "now";
+
+    this._el.input.addEventListener("input", () => {
+      this._state.dest = null;
+      this._state.label = this._el.input.value;
+      clearTimeout(this._debounce);
+      this._debounce = setTimeout(() => this._suggest(), 350);
+    });
+    this._el.input.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        this._hideSuggest();
+        this._plan();
+      } else if (ev.key === "Escape") this._hideSuggest();
+    });
+    this._el.input.addEventListener("blur", () => setTimeout(() => this._hideSuggest(), 200));
+    this._el.mode.addEventListener("change", () => {
+      this._state.mode = this._el.mode.value;
+      this._el.time.hidden = this._state.mode === "now";
+      if (this._state.mode !== "now" && !this._el.time.value) {
+        this._el.time.value = new Date(Date.now() + 15 * 60000).toTimeString().slice(0, 5);
+      }
+      this._state.time = this._el.time.value;
+    });
+    this._el.time.addEventListener("change", () => (this._state.time = this._el.time.value));
+    $(".go").addEventListener("click", () => this._plan());
+    this.shadowRoot.querySelectorAll(".fav").forEach((b) =>
+      b.addEventListener("click", () => {
+        const f = this._config.favorites[Number(b.dataset.i)];
+        this._state.dest = { id: f.destination, name: f.name || f.destination };
+        this._state.label = f.name || f.destination;
+        this._el.input.value = this._state.label;
+        this._plan();
+      })
+    );
+    this._el.results.addEventListener("click", (ev) => {
+      const row = ev.target.closest(".journey");
+      if (row) {
+        const i = Number(row.dataset.i);
+        this._state.open = this._state.open === i ? -1 : i;
+        this._renderResults();
+      } else if (ev.target.closest(".later")) this._later();
+    });
+    this._built = true;
+    this._renderHeader();
+    this._renderResults();
+  }
+
+  _renderHeader() {
+    if (!this._built) return;
+    const root = this.shadowRoot;
+    root.querySelector(".title").textContent = this._config.title || this._t("title");
+    const name = this._originName();
+    root.querySelector(".sub").textContent = name ? `${this._t("from")} ${name}` : this._t("noorigin");
+  }
+
+  // -- backend calls ------------------------------------------------------------
+  async _call(service, data) {
+    const res = await this._hass.callWS({
+      type: "call_service",
+      domain: "vrr_live",
+      service,
+      service_data: data,
+      return_response: true,
+    });
+    return res.response;
+  }
+
+  async _suggest() {
+    const q = this._el.input.value.trim();
+    if (q.length < 3) return this._hideSuggest();
+    const ticket = (this._ticket = (this._ticket || 0) + 1);
+    let locs = [];
+    try {
+      locs = (await this._call("search_location", { query: q, limit: 8 })).locations || [];
+    } catch (e) {
+      return;
+    }
+    if (ticket !== this._ticket || this._el.input.value.trim() !== q) return; // outdated
+    const types = this._t("types");
+    this._el.suggest.innerHTML = locs
+      .map(
+        (l, i) =>
+          `<div class="opt" data-i="${i}"><ha-icon icon="${types[l.type] || "mdi:map-marker"}"></ha-icon><span>${esc(l.name)}</span></div>`
+      )
+      .join("");
+    this._el.suggest.hidden = !locs.length;
+    this._el.suggest.querySelectorAll(".opt").forEach((o) =>
+      o.addEventListener("mousedown", (ev) => {
+        ev.preventDefault();
+        const l = locs[Number(o.dataset.i)];
+        this._state.dest = { id: l.id, name: l.name };
+        this._state.label = l.name;
+        this._el.input.value = l.name;
+        this._hideSuggest();
+        this._plan();
+      })
+    );
+  }
+
+  _hideSuggest() {
+    if (this._el?.suggest) this._el.suggest.hidden = true;
+  }
+
+  _timeParam() {
+    if (this._state.mode === "now" || !this._state.time) return {};
+    const [h, m] = this._state.time.split(":").map(Number);
+    const d = new Date();
+    d.setHours(h, m, 0, 0);
+    // A departure time that already passed today most likely means tomorrow.
+    if (this._state.mode === "dep" && d.getTime() < Date.now() - 30 * 60000) d.setDate(d.getDate() + 1);
+    const pad = (n) => String(n).padStart(2, "0");
+    return {
+      time: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(h)}:${pad(m)}:00`,
+      arrive_by: this._state.mode === "arr",
+    };
+  }
+
+  async _plan(extra = {}) {
+    const destination = this._state.dest?.id || this._el.input.value.trim();
+    if (!destination || this._state.busy) return;
+    this._state.busy = true;
+    this._state.error = "";
+    this._el.status.innerHTML = `<div class="busy"><ha-icon icon="mdi:timer-sand"></ha-icon>${this._t("searching")}</div>`;
+    try {
+      const res = await this._call("plan_trip", {
+        origin: this._origin(),
+        destination,
+        results: Number(this._config.results) || 4,
+        ...this._timeParam(),
+        ...extra,
+      });
+      const add = extra.time ? (this._state.journeys || []) : [];
+      const seen = new Set(add.map((j) => j.departure + j.arrival));
+      this._state.journeys = add.concat((res.journeys || []).filter((j) => !seen.has(j.departure + j.arrival)));
+      this._state.destName = res.destination?.name;
+      if (!extra.time) this._state.open = -1;
+      this._el.status.innerHTML = "";
+    } catch (e) {
+      this._state.error = e?.message || String(e);
+      this._el.status.innerHTML = `<div class="err"><ha-icon icon="mdi:alert-circle-outline"></ha-icon>${esc(this._state.error)}</div>`;
+    } finally {
+      this._state.busy = false;
+      this._renderResults();
+    }
+  }
+
+  _later() {
+    const last = (this._state.journeys || []).slice(-1)[0];
+    if (!last?.departure) return;
+    const d = new Date(Date.parse(last.departure) + 60000);
+    const pad = (n) => String(n).padStart(2, "0");
+    this._plan({
+      time: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:00`,
+      arrive_by: false,
+    });
+  }
+
+  // -- results ----------------------------------------------------------------------
+  _badge(leg) {
+    const s = PRODUCT_STYLE[leg.mode] || PRODUCT_STYLE.other;
+    return `<span class="badge ${s.shape}" style="background:${s.bg};color:${s.fg};${
+      s.border ? `box-shadow: inset 0 0 0 2px ${s.border};` : ""
+    }">${esc(leg.line || "?")}</span>`;
+  }
+
+  _delay(n) {
+    return Number.isFinite(n) && n !== 0 ? `<span class="delay ${n > 0 ? "late" : "early"}">${n > 0 ? "+" : ""}${n}</span>` : "";
+  }
+
+  _plat(leg, which) {
+    const p = cleanPlatform(which === "from" ? leg.origin_platform : leg.destination_platform);
+    if (!p) return "";
+    const label = this._t(ROAD.has(leg.mode) ? "stop" : "platform");
+    return `<span class="plat">${esc(/^\d/.test(p) ? `${label} ${p}` : p)}</span>`;
+  }
+
+  _renderResults() {
+    if (!this._built) return;
+    const js = this._state.journeys;
+    if (!js) return (this._el.results.innerHTML = "");
+    if (!js.length) return (this._el.results.innerHTML = `<div class="empty">${this._t("none")}</div>`);
+
+    const now = Date.now();
+    const rows = js
+      .map((j, i) => {
+        const chips = j.legs
+          .map((l) =>
+            l.mode === "walk"
+              ? `<span class="walk"><ha-icon icon="mdi:walk"></ha-icon>${l.duration}</span>`
+              : this._badge(l)
+          )
+          .join(`<span class="sep">›</span>`);
+        const first = j.legs.find((l) => l.mode !== "walk") || j.legs[0];
+        const inMin = Math.round((Date.parse(j.departure) - now) / 60000);
+        const warn = [
+          j.cancelled ? `<span class="tag bad">${this._t("cancelled")}</span>` : "",
+          j.tight_transfers?.length ? `<span class="tag warn">${this._t("tight")}</span>` : "",
+          j.max_delay > 0 ? `<span class="tag bad">${this._t("arrdelay")} +${j.max_delay}</span>` : "",
+        ].join("");
+        const detail = this._state.open === i ? this._detail(j) : "";
+        return `
+          <div class="journey ${j.cancelled ? "is-cancelled" : ""} ${this._state.open === i ? "open" : ""}" data-i="${i}">
+            <div class="jtop">
+              <div class="jtime">${this._clock(j.departure)} – ${this._clock(j.arrival)}</div>
+              <div class="jmeta">${j.duration ?? "?"} ${this._t("min")} · ${this._t("transfers")(j.interchanges)}</div>
+            </div>
+            <div class="jlegs">${chips}</div>
+            <div class="jsub">
+              ${first.mode !== "walk" ? `${this._clock(first.departure)} ${this._delay(first.departure_delay)} ${esc(first.line || "")} ${this._t("towards")} ${esc(first.direction || "")} ${this._plat(first, "from")}` : ""}
+              ${Number.isFinite(inMin) && inMin >= 0 && inMin < 120 ? `<span class="in">${inMin === 0 ? this._t("now").toLowerCase() : `in ${inMin} ${this._t("min")}`}</span>` : ""}
+              ${warn}
+            </div>
+            ${detail}
+          </div>`;
+      })
+      .join("");
+    this._el.results.innerHTML = `${rows}<button class="later">${this._t("later")} <ha-icon icon="mdi:chevron-down"></ha-icon></button>`;
+  }
+
+  _detail(j) {
+    return `<div class="detail">${j.legs
+      .map((l) => {
+        if (l.mode === "walk") {
+          return `<div class="leg walkleg"><div class="lt"></div><div class="lb"><ha-icon icon="mdi:walk"></ha-icon>${l.duration} ${this._t("min")} ${this._t("walk")}${
+            l.destination ? ` → ${esc(l.destination)}` : ""
+          }</div></div>`;
+        }
+        const tight = j.tight_transfers?.includes(l.origin);
+        const notes = (l.infos || []).slice(0, 1).map((t) => `<div class="note">${esc(t)}</div>`).join("");
+        return `
+          <div class="leg ${l.cancelled ? "is-cancelled" : ""}">
+            <div class="lt">${this._clock(l.departure)} ${this._delay(l.departure_delay)}</div>
+            <div class="lb"><b>${esc(l.origin)}</b> ${this._plat(l, "from")} ${tight ? `<span class="tag warn">${this._t("tight")}</span>` : ""}</div>
+            <div class="lt"></div>
+            <div class="lb ride">${this._badge(l)} ${this._t("towards")} ${esc(l.direction || "")} · ${l.duration} ${this._t("min")}
+              ${l.cancelled ? `<span class="tag bad">${this._t("cancelled")}</span>` : ""}${notes}</div>
+            <div class="lt">${this._clock(l.arrival)} ${this._delay(l.arrival_delay)}</div>
+            <div class="lb"><b>${esc(l.destination)}</b> ${this._plat(l, "to")}</div>
+          </div>`;
+      })
+      .join("")}</div>`;
+  }
+}
+
+const TRIP_STYLE = `
+  .title { font-weight:600; }
+  .favs { display:flex; flex-wrap:wrap; gap:6px; padding:0 16px 8px; }
+  .fav { display:inline-flex; align-items:center; gap:4px; border:1px solid var(--divider-color); background:none;
+         color: var(--primary-text-color); border-radius:16px; padding:4px 10px; font: inherit; font-size:.85em; cursor:pointer; }
+  .fav ha-icon { --mdc-icon-size:16px; color: var(--primary-color); }
+  .form { padding:0 16px 8px; display:flex; flex-direction:column; gap:8px; }
+  .field { position:relative; }
+  input, select { box-sizing:border-box; font: inherit; color: var(--primary-text-color);
+                  background: var(--card-background-color, transparent); border:1px solid var(--divider-color);
+                  border-radius:8px; padding:8px 10px; }
+  .dest { width:100%; }
+  .suggest { position:absolute; z-index:5; left:0; right:0; top:100%; margin-top:2px; max-height:260px; overflow:auto;
+             background: var(--card-background-color, #fff); border:1px solid var(--divider-color); border-radius:8px;
+             box-shadow: 0 4px 12px rgba(0,0,0,.15); }
+  .opt { display:flex; gap:8px; align-items:center; padding:8px 10px; cursor:pointer; }
+  .opt:hover { background: var(--secondary-background-color); }
+  .opt ha-icon { --mdc-icon-size:18px; color: var(--secondary-text-color); flex:none; }
+  .when { display:flex; gap:8px; align-items:center; }
+  .go { margin-left:auto; display:inline-flex; align-items:center; gap:4px; border:none; border-radius:8px; padding:8px 14px;
+        background: var(--primary-color); color: var(--text-primary-color, #fff); font: inherit; cursor:pointer; }
+  .go ha-icon { --mdc-icon-size:18px; }
+  .status .busy, .status .err { display:flex; gap:6px; align-items:center; padding:4px 16px 8px; font-size:.9em; color: var(--secondary-text-color); }
+  .status .err { color: var(--error-color, #db4437); }
+  .results { padding:0 8px 8px; }
+  .journey { padding:10px 8px; border-top:1px solid var(--divider-color); cursor:pointer; }
+  .journey.open { background: var(--secondary-background-color); border-radius:8px; }
+  .jtop { display:flex; justify-content:space-between; align-items:baseline; gap:8px; }
+  .jtime { font-weight:700; font-size:1.05em; font-variant-numeric: tabular-nums; }
+  .jmeta { font-size:.85em; color: var(--secondary-text-color); white-space:nowrap; }
+  .jlegs { display:flex; flex-wrap:wrap; align-items:center; gap:4px; margin:6px 0 4px; }
+  .jlegs .badge { min-width:36px; height:22px; font-size:.8em; }
+  .sep { color: var(--secondary-text-color); }
+  .walk { display:inline-flex; align-items:center; font-size:.8em; color: var(--secondary-text-color); }
+  .walk ha-icon { --mdc-icon-size:16px; }
+  .jsub { font-size:.8em; color: var(--secondary-text-color); display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  .in { font-weight:600; color: var(--primary-text-color); }
+  .tag { font-size:.85em; font-weight:600; padding:0 6px; border-radius:8px; }
+  .tag.bad { color: var(--error-color, #db4437); }
+  .tag.warn { color: var(--warning-color, #f39200); }
+  .early { color: var(--success-color, #2e7d32); }
+  .is-cancelled .jtime, .is-cancelled .badge { text-decoration: line-through; opacity:.6; }
+  .detail { margin-top:10px; display:flex; flex-direction:column; gap:10px; }
+  .leg { display:grid; grid-template-columns: 70px 1fr; gap:2px 10px; font-size:.9em; }
+  .lt { font-variant-numeric: tabular-nums; font-weight:600; text-align:right; }
+  .lb { min-width:0; }
+  .lb.ride { border-left:3px solid var(--divider-color); padding-left:8px; margin-left:-13px; color: var(--secondary-text-color);
+             display:flex; flex-wrap:wrap; gap:4px; align-items:center; }
+  .walkleg .lb { color: var(--secondary-text-color); display:flex; align-items:center; gap:4px; }
+  .walkleg ha-icon { --mdc-icon-size:16px; }
+  .plat { font-size:.85em; color: var(--secondary-text-color); white-space:nowrap; }
+  .note { flex-basis:100%; font-size:.85em; color: var(--warning-color, #f39200); }
+  .later { display:flex; align-items:center; gap:4px; margin:6px auto 0; border:none; background:none; cursor:pointer;
+           color: var(--primary-color); font: inherit; }
+`;
+
+window.customCards = window.customCards || [];
 if (!customElements.get("vrr-live-card")) {
   customElements.define("vrr-live-card", VrrLiveCard);
-  window.customCards = window.customCards || [];
   window.customCards.push({
     type: "vrr-live-card",
     name: "VRR Live",
@@ -296,5 +729,15 @@ if (!customElements.get("vrr-live-card")) {
     preview: true,
     documentationURL: "https://github.com/skdot92/ha-vrr-live",
   });
-  console.info(`%c VRR-LIVE-CARD %c ${VERSION} `, "background:#7a1f6f;color:#fff", "background:#ddd;color:#000");
+}
+if (!customElements.get("vrr-trip-card")) {
+  customElements.define("vrr-trip-card", VrrTripCard);
+  window.customCards.push({
+    type: "vrr-trip-card",
+    name: "VRR Live – Fahrt planen",
+    description: "Plan trips from a VRR stop: transfers, platforms, walking, real-time delays",
+    preview: false,
+    documentationURL: "https://github.com/skdot92/ha-vrr-live",
+  });
+  console.info(`%c VRR-LIVE %c ${VERSION} `, "background:#7a1f6f;color:#fff", "background:#ddd;color:#000");
 }

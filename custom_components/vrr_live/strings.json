@@ -98,5 +98,61 @@
         "name": "Disruption"
       }
     }
+  },
+  "services": {
+    "search_location": {
+      "name": "Search location",
+      "description": "Find stops, addresses and places in the VRR network (for the trip card).",
+      "fields": {
+        "query": {
+          "name": "Query",
+          "description": "Stop, address or place, e.g. \"Essen Rüttenscheider Straße 1\"."
+        },
+        "limit": {
+          "name": "Limit",
+          "description": "Maximum number of results."
+        }
+      }
+    },
+    "plan_trip": {
+      "name": "Plan trip",
+      "description": "Find connections with transfers, platforms, walking and real-time delays.",
+      "fields": {
+        "origin": {
+          "name": "From",
+          "description": "A VRR Live sensor (its stop is used), a stop id, or a stop name."
+        },
+        "destination": {
+          "name": "To",
+          "description": "Address, stop or place – or a location id from search_location."
+        },
+        "time": {
+          "name": "Time",
+          "description": "Leave out for now."
+        },
+        "arrive_by": {
+          "name": "Arrive by",
+          "description": "Treat the time as arrival time instead of departure time."
+        },
+        "results": {
+          "name": "Results",
+          "description": "Number of connections (1–8)."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "not_a_vrr_entity": {
+      "message": "{entity} is not a VRR Live sensor."
+    },
+    "location_not_found": {
+      "message": "No {field} found for \"{query}\"."
+    },
+    "no_trip": {
+      "message": "No connection found: {error}"
+    },
+    "api_error": {
+      "message": "VRR could not be reached: {error}"
+    }
   }
 }

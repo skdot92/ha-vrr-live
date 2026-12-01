@@ -22,3 +22,13 @@ async def test_live_schema(real_session) -> None:
     for d in deps:
         assert d.line and d.planned.tzinfo is not None and d.product
     assert directions_from(deps) or not deps
+
+
+async def test_live_trip(real_session) -> None:
+    client = VrrClient(real_session)
+    dest = (await client.search_locations("Bochum Hbf"))[0]
+    journeys = await client.plan_trip("de:05113:9289", dest.id, count=2)
+    assert journeys
+    for j in journeys:
+        assert j.departure and j.arrival and j.departure < j.arrival
+        assert any(l.mode != "walk" and l.line for l in j.legs)

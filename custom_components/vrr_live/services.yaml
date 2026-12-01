@@ -1,0 +1,41 @@
+search_location:
+  fields:
+    query:
+      required: true
+      example: "Essen Rüttenscheider Straße 1"
+      selector:
+        text:
+    limit:
+      default: 8
+      selector:
+        number:
+          min: 1
+          max: 20
+          mode: box
+
+plan_trip:
+  fields:
+    origin:
+      required: true
+      example: "sensor.hagen_grundschotteler_str_departures"
+      selector:
+        text:
+    destination:
+      required: true
+      example: "Essen Rüttenscheider Straße 1"
+      selector:
+        text:
+    time:
+      selector:
+        datetime:
+    arrive_by:
+      default: false
+      selector:
+        boolean:
+    results:
+      default: 4
+      selector:
+        number:
+          min: 1
+          max: 8
+          mode: box
