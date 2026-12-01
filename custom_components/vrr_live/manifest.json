@@ -1,13 +1,18 @@
 {
   "domain": "vrr_live",
   "name": "VRR Live",
-  "codeowners": ["@skdot92"],
+  "codeowners": [
+    "@skdot92"
+  ],
   "config_flow": true,
-  "dependencies": ["http", "frontend"],
+  "dependencies": [
+    "http",
+    "frontend"
+  ],
   "documentation": "https://github.com/skdot92/ha-vrr-live",
   "integration_type": "service",
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/skdot92/ha-vrr-live/issues",
   "requirements": [],
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

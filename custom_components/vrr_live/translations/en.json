@@ -6,12 +6,27 @@
         "description": "Search for a stop in the VRR network (e.g. \"Essen Hbf\").",
         "data": {
           "query": "Stop"
+        },
+        "data_description": {
+          "query": "Name of the stop, optionally with the town."
         }
       },
       "stop": {
         "title": "Choose stop",
         "data": {
           "stop_id": "Stop"
+        }
+      },
+      "direction": {
+        "title": "Direction",
+        "description": "Which side of **{stop}** do you want? Each line shows the bay/platform, where departures from there go, and the lines. Leave empty for all directions.",
+        "data": {
+          "directions": "Direction(s)",
+          "name": "Name (optional)"
+        },
+        "data_description": {
+          "directions": "Only departures leaving from these stop sides. Empty = all.",
+          "name": "Default: stop name plus direction."
         }
       }
     },
@@ -26,13 +41,27 @@
         "title": "Filters",
         "data": {
           "number": "Number of departures",
-          "products": "Transport types (empty = all)",
-          "lines": "Lines, comma-separated (e.g. U11, 107)",
-          "destinations": "Destinations contain (comma-separated)",
-          "platforms": "Platforms / bus bays (comma-separated)",
-          "offset": "Walking time – hide departures sooner than",
+          "directions": "Direction(s)",
+          "lines": "Lines",
+          "products": "Transport types",
+          "destinations": "Destination contains",
+          "exclude_destinations": "Hide destinations containing",
+          "offset": "Walking time",
           "hide_cancelled": "Hide cancelled departures",
+          "delay_threshold": "Delay threshold",
           "scan_interval": "Update interval"
+        },
+        "data_description": {
+          "number": "How many departures the sensor keeps (1–30).",
+          "directions": "Only departures leaving from these stop sides. Empty = all.",
+          "lines": "Only these lines. Pick from the lines currently served or type one. Empty = all.",
+          "products": "Empty = all.",
+          "destinations": "Comma-separated, e.g. Messe, Bredeney.",
+          "exclude_destinations": "Comma-separated, e.g. Schleife.",
+          "offset": "Hide departures leaving sooner than this.",
+          "hide_cancelled": "Otherwise they are shown struck through. The minutes/next-departure sensors always skip them.",
+          "delay_threshold": "The problem sensor turns on at this delay or for a cancellation.",
+          "scan_interval": "Seconds between requests (min. 60). All entries for the same stop share one request."
         }
       }
     }
@@ -48,7 +77,7 @@
         "tram": "Tram",
         "schwebebahn": "Schwebebahn",
         "bus": "Bus",
-        "ondemand": "On-demand (AST/Rufbus)",
+        "ondemand": "On-demand (TaxiBus/AST)",
         "sev": "Rail replacement bus (SEV)",
         "ferry": "Ferry",
         "other": "Other"
@@ -59,6 +88,14 @@
     "sensor": {
       "departures": {
         "name": "Departures"
+      },
+      "next_departure": {
+        "name": "Next departure"
+      }
+    },
+    "binary_sensor": {
+      "problem": {
+        "name": "Disruption"
       }
     }
   }

@@ -6,12 +6,27 @@
         "description": "Suche eine Haltestelle im VRR (z. B. „Essen Hbf“).",
         "data": {
           "query": "Haltestelle"
+        },
+        "data_description": {
+          "query": "Name der Haltestelle, optional mit Ort."
         }
       },
       "stop": {
         "title": "Haltestelle wählen",
         "data": {
           "stop_id": "Haltestelle"
+        }
+      },
+      "direction": {
+        "title": "Richtung",
+        "description": "Welche Seite von **{stop}** möchtest du? Jede Zeile zeigt Steig/Gleis, wohin die Fahrten von dort gehen und die Linien. Leer lassen für alle Richtungen.",
+        "data": {
+          "directions": "Richtung(en)",
+          "name": "Name (optional)"
+        },
+        "data_description": {
+          "directions": "Nur Abfahrten von diesen Haltestellenseiten. Leer = alle.",
+          "name": "Standard: Haltestelle plus Richtung."
         }
       }
     },
@@ -26,13 +41,27 @@
         "title": "Filter",
         "data": {
           "number": "Anzahl Abfahrten",
-          "products": "Verkehrsmittel (leer = alle)",
-          "lines": "Linien, kommagetrennt (z. B. U11, 107)",
-          "destinations": "Ziel enthält (kommagetrennt)",
-          "platforms": "Gleise / Bussteige (kommagetrennt)",
-          "offset": "Fußweg – Abfahrten ausblenden, die früher fahren als",
+          "directions": "Richtung(en)",
+          "lines": "Linien",
+          "products": "Verkehrsmittel",
+          "destinations": "Ziel enthält",
+          "exclude_destinations": "Ziele ausblenden, die enthalten",
+          "offset": "Fußweg",
           "hide_cancelled": "Ausgefallene Fahrten ausblenden",
+          "delay_threshold": "Verspätungs-Schwelle",
           "scan_interval": "Aktualisierungsintervall"
+        },
+        "data_description": {
+          "number": "Wie viele Abfahrten der Sensor bereithält (1–30).",
+          "directions": "Nur Abfahrten von diesen Haltestellenseiten. Leer = alle.",
+          "lines": "Nur diese Linien. Aus den aktuell bedienten Linien wählen oder eintippen. Leer = alle.",
+          "products": "Leer = alle.",
+          "destinations": "Kommagetrennt, z. B. Messe, Bredeney.",
+          "exclude_destinations": "Kommagetrennt, z. B. Schleife.",
+          "offset": "Abfahrten ausblenden, die früher fahren.",
+          "hide_cancelled": "Sonst werden sie durchgestrichen angezeigt. Minuten- und Nächste-Abfahrt-Sensor überspringen sie immer.",
+          "delay_threshold": "Der Störungs-Sensor schaltet ab dieser Verspätung oder bei einem Ausfall ein.",
+          "scan_interval": "Sekunden zwischen Abfragen (min. 60). Alle Einträge derselben Haltestelle teilen sich eine Abfrage."
         }
       }
     }
@@ -48,7 +77,7 @@
         "tram": "Straßenbahn",
         "schwebebahn": "Schwebebahn",
         "bus": "Bus",
-        "ondemand": "Bedarfsverkehr (AST/Rufbus)",
+        "ondemand": "Bedarfsverkehr (TaxiBus/AST)",
         "sev": "Schienenersatzverkehr (SEV)",
         "ferry": "Fähre",
         "other": "Sonstige"
@@ -59,6 +88,14 @@
     "sensor": {
       "departures": {
         "name": "Abfahrten"
+      },
+      "next_departure": {
+        "name": "Nächste Abfahrt"
+      }
+    },
+    "binary_sensor": {
+      "problem": {
+        "name": "Störung"
       }
     }
   }
