@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.setup import async_setup_component
 
-from custom_components.vrr_live.api import TripError, VrrClient, parse_journey, parse_leg
+from custom_components.vrr_live.api import ATTRIBUTION, TripError, VrrClient, parse_journey, parse_leg
 from custom_components.vrr_live.const import DOMAIN
 
 from .conftest import load
@@ -82,6 +82,7 @@ async def test_actions(hass: HomeAssistant, efa, at_fixture_time) -> None:
         DOMAIN, "search_location", {"query": DEST_TEXT}, blocking=True, return_response=True
     )
     assert found["locations"][0]["type"] == "address"
+    assert "vrr.de" in found["attribution"]
 
     # Origin given as the departures sensor, destination as free text.
     res = await hass.services.async_call(
@@ -93,6 +94,7 @@ async def test_actions(hass: HomeAssistant, efa, at_fixture_time) -> None:
     )
     assert res["origin"] == {"id": GRUND, "name": "Hagen, Grundschötteler Str.", "type": "stop", "locality": None}
     assert res["destination"]["name"] == "Essen, Rüttenscheider Str. 1"
+    assert res["attribution"] == ATTRIBUTION
     assert res["journeys"] and res["journeys"][0]["legs"][-1]["destination"] == "Essen, Rüttenscheider Str. 1"
     trip = [p for e, p in efa.calls if e == "XML_TRIP_REQUEST2"][-1]
     assert trip["name_origin"] == GRUND and trip["calcNumberOfTrips"] == 3

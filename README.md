@@ -12,12 +12,10 @@ Includes a departure-board card in the spirit of the MVG Live card.
 
 <a href="https://www.vrr.de/"><img src="docs/vrr-logo.svg" alt="VRR" height="40" align="right"></a>
 
-Data source: **[Verkehrsverbund Rhein-Ruhr (VRR)](https://www.vrr.de/)**. The VRR
-provides an EFA endpoint for this project (`efa.vrr.de/ha-vrr-live`); no API key
-needed. Until that endpoint is switched on, the integration falls back to the
-public one behind [haltestellenmonitor.vrr.de](https://haltestellenmonitor.vrr.de/)
-and switches over by itself. Community project, not run by the VRR. The VRR logo
-is used with the VRR's permission as source attribution.
+Data source: **[Verkehrsverbund Rhein-Ruhr (VRR)](https://www.vrr.de/)**, via
+the EFA interface behind [haltestellenmonitor.vrr.de](https://haltestellenmonitor.vrr.de/).
+No API key needed. The VRR logo and the link to vrr.de are shown as source
+attribution at the VRR's request. This is a community project, not a VRR product.
 
 ## Features
 
