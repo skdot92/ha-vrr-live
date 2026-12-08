@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 import html
 import logging
 import re
+import time
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -19,8 +20,13 @@ import aiohttp
 
 _LOGGER = logging.getLogger(__name__)
 
-VERSION = "0.3.1"
-BASE_URL = "https://efa.vrr.de/standard"
+VERSION = "0.4.0"
+# Endpoint the VRR set up for this project. Until it is switched on it answers
+# 400, and we fall back to the public one behind the VRR departure monitor.
+BASE_URL = "https://efa.vrr.de/ha-vrr-live"
+FALLBACK_URL = "https://efa.vrr.de/standard"
+PRIMARY_RETRY_SECONDS = 3600
+ATTRIBUTION = "Data: Verkehrsverbund Rhein-Ruhr (VRR), https://www.vrr.de/"
 TIMEOUT = aiohttp.ClientTimeout(total=15)
 HEADERS = {
     "User-Agent": f"ha-vrr-live/{VERSION} (+https://github.com/skdot92/ha-vrr-live)"
@@ -192,19 +198,53 @@ def _clean(text: str | None) -> str:
     return " ".join(html.unescape(TAG.sub(" ", text or "")).split())
 
 
-class VrrClient:
-    """Talks to efa.vrr.de."""
+class _NotProvisioned(VrrApiError):
+    """The project endpoint is not set up (yet)."""
 
-    def __init__(self, session: aiohttp.ClientSession, base_url: str = BASE_URL) -> None:
+
+# Shared by all clients: when the project endpoint was last found missing.
+_primary_missing_at: float | None = None
+
+
+class VrrClient:
+    """Talks to the VRR EFA interface."""
+
+    def __init__(self, session: aiohttp.ClientSession, base_url: str | None = None) -> None:
         self._session = session
-        self._base = base_url.rstrip("/")
+        self._base = base_url.rstrip("/") if base_url else None
 
     async def _get(self, endpoint: str, params: dict[str, Any]) -> dict[str, Any]:
+        global _primary_missing_at
+        if self._base:
+            return await self._fetch(self._base, endpoint, params)
+        if _primary_missing_at is not None and (
+            time.monotonic() - _primary_missing_at < PRIMARY_RETRY_SECONDS
+        ):
+            return await self._fetch(FALLBACK_URL, endpoint, params)
+        try:
+            data = await self._fetch(BASE_URL, endpoint, params)
+        except _NotProvisioned:
+            if _primary_missing_at is None:
+                _LOGGER.info("%s is not available yet, using %s", BASE_URL, FALLBACK_URL)
+            _primary_missing_at = time.monotonic()
+            return await self._fetch(FALLBACK_URL, endpoint, params)
+        if _primary_missing_at is not None:
+            _LOGGER.info("Now using %s", BASE_URL)
+            _primary_missing_at = None
+        return data
+
+    async def _fetch(self, base: str, endpoint: str, params: dict[str, Any]) -> dict[str, Any]:
         params = {"outputFormat": "rapidJSON", **params}
         try:
             async with self._session.get(
-                f"{self._base}/{endpoint}", params=params, headers=HEADERS, timeout=TIMEOUT
+                f"{base}/{endpoint}", params=params, headers=HEADERS, timeout=TIMEOUT
             ) as resp:
+                if (
+                    base == BASE_URL
+                    and resp.status in (400, 403, 404)
+                    and "json" not in (resp.content_type or "")
+                ):
+                    raise _NotProvisioned(f"{base}: HTTP {resp.status}")
                 resp.raise_for_status()
                 data = await resp.json(content_type=None)
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as err:

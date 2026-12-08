@@ -7,8 +7,10 @@ import json
 from pathlib import Path
 import re
 
+import aiohttp
 import pytest
 
+from custom_components.vrr_live import api
 from custom_components.vrr_live.api import (
     VERSION,
     StopNotFound,
@@ -113,6 +115,9 @@ async def test_bad_events_are_skipped_not_fatal(efa) -> None:
 
 async def test_non_dict_response_is_an_api_error() -> None:
     class Resp:
+        status = 200
+        content_type = "application/json"
+
         def raise_for_status(self):
             pass
 
@@ -131,6 +136,79 @@ async def test_non_dict_response_is_an_api_error() -> None:
 
     with pytest.raises(VrrApiError):
         await VrrClient(Session()).get_departures("x")
+
+
+class _Resp:
+    def __init__(self, status: int, body, content_type: str) -> None:
+        self.status, self._body, self.content_type = status, body, content_type
+
+    def raise_for_status(self):
+        if self.status >= 400:
+            raise aiohttp.ClientError(f"HTTP {self.status}")
+
+    async def json(self, content_type=None):
+        return self._body
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        pass
+
+
+class _Session:
+    """Project endpoint answers like it does before the VRR switches it on."""
+
+    def __init__(self, primary_live: bool = False) -> None:
+        self.primary_live = primary_live
+        self.urls: list[str] = []
+
+    def get(self, url, **kw):
+        self.urls.append(url)
+        if url.startswith(api.BASE_URL) and not self.primary_live:
+            return _Resp(400, None, "text/html")
+        return _Resp(200, {"locations": []}, "application/json")
+
+
+@pytest.fixture
+def fresh_endpoint(monkeypatch):
+    monkeypatch.setattr(api, "_primary_missing_at", None)
+
+
+async def test_falls_back_until_project_endpoint_is_live(fresh_endpoint, monkeypatch) -> None:
+    session = _Session()
+    client = VrrClient(session)
+    await client.search_stops("Essen")
+    assert session.urls == [
+        f"{api.BASE_URL}/XML_STOPFINDER_REQUEST",
+        f"{api.FALLBACK_URL}/XML_STOPFINDER_REQUEST",
+    ]
+    # Later requests go straight to the fallback …
+    await client.search_stops("Essen")
+    assert session.urls[-1].startswith(api.FALLBACK_URL) and len(session.urls) == 3
+
+    # … until the retry window is over and the project endpoint answers.
+    session.primary_live = True
+    monkeypatch.setattr(api, "PRIMARY_RETRY_SECONDS", 0)
+    await client.search_stops("Essen")
+    assert session.urls[-1].startswith(api.BASE_URL)
+    assert api._primary_missing_at is None
+
+
+async def test_project_endpoint_used_when_live(fresh_endpoint) -> None:
+    session = _Session(primary_live=True)
+    await VrrClient(session).search_stops("Essen")
+    assert session.urls == [f"{api.BASE_URL}/XML_STOPFINDER_REQUEST"]
+
+
+async def test_fallback_errors_are_api_errors(fresh_endpoint) -> None:
+    class Down(_Session):
+        def get(self, url, **kw):
+            self.urls.append(url)
+            return _Resp(400 if url.startswith(api.BASE_URL) else 503, None, "text/html")
+
+    with pytest.raises(VrrApiError):
+        await VrrClient(Down()).search_stops("Essen")
 
 
 def test_versions_in_sync() -> None:
