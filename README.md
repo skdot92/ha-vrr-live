@@ -10,9 +10,12 @@ Includes a departure-board card in the spirit of the MVG Live card.
 > Du bekommst einen Abfahrts-Sensor, einen Sensor „Nächste Abfahrt“ für Automationen,
 > einen Störungs-Sensor und eine Abfahrtstafel-Karte, die automatisch geladen wird.
 
-Data comes from the public EFA interface behind
-[haltestellenmonitor.vrr.de](https://haltestellenmonitor.vrr.de/) (`efa.vrr.de`).
-No API key needed. Unofficial project, not affiliated with the VRR.
+<a href="https://www.vrr.de/"><img src="docs/vrr-logo.svg" alt="VRR" height="40" align="right"></a>
+
+Data source: **[Verkehrsverbund Rhein-Ruhr (VRR)](https://www.vrr.de/)**, via
+the EFA interface behind [haltestellenmonitor.vrr.de](https://haltestellenmonitor.vrr.de/).
+No API key needed. The VRR logo and the link to vrr.de are shown as source
+attribution at the VRR's request. This is a community project, not a VRR product.
 
 ## Features
 
@@ -37,7 +40,8 @@ No API key needed. Unofficial project, not affiliated with the VRR.
   with suggestions, favourites, transfers, platforms, walking, delays.
 - **Card** `custom:vrr-live-card` ships with the integration and is loaded
   automatically. It shows the direction on every row and groups by stop side
-  when a stop has 2–4 sides.
+  when a stop has 2–4 sides. Both cards show the VRR logo and a link to
+  vrr.de as the data source.
 
 ## Installation
 
@@ -173,7 +177,7 @@ SEV, platform changes) and a card that ships with it.
 ```bash
 python3.13 -m venv .venv && .venv/bin/pip install pytest-homeassistant-custom-component pytest-cov home-assistant-frontend
 .venv/bin/pytest            # offline tests on recorded API responses
-.venv/bin/pytest -m live    # one smoke test against efa.vrr.de
+.venv/bin/pytest -m live    # smoke tests against the live VRR endpoint
 ```
 
 ## License

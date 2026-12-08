@@ -13,7 +13,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 
-from .api import Location, TripError, VrrApiError, VrrClient, is_location_id
+from .api import ATTRIBUTION, Location, TripError, VrrApiError, VrrClient, is_location_id
 from .const import DOMAIN
 
 SERVICE_SEARCH_LOCATION = "search_location"
@@ -77,7 +77,7 @@ async def _search_location(call: ServiceCall) -> ServiceResponse:
         raise HomeAssistantError(
             translation_domain=DOMAIN, translation_key="api_error", translation_placeholders={"error": str(err)}
         ) from err
-    return {"locations": [l.as_dict() for l in found]}
+    return {"locations": [l.as_dict() for l in found], "attribution": ATTRIBUTION}
 
 
 async def _plan_trip(call: ServiceCall) -> ServiceResponse:
@@ -105,6 +105,7 @@ async def _plan_trip(call: ServiceCall) -> ServiceResponse:
         "origin": origin.as_dict(),
         "destination": destination.as_dict(),
         "journeys": [j.as_dict() for j in journeys],
+        "attribution": ATTRIBUTION,
     }
     # Ids given directly have no display name; take it from the trip itself.
     if journeys and destination.name == destination.id:

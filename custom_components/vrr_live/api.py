@@ -19,8 +19,10 @@ import aiohttp
 
 _LOGGER = logging.getLogger(__name__)
 
-VERSION = "0.3.1"
+VERSION = "0.4.0"
+# TODO: switch to the endpoint the VRR set up for this project once it is live.
 BASE_URL = "https://efa.vrr.de/standard"
+ATTRIBUTION = "Data: Verkehrsverbund Rhein-Ruhr (VRR), https://www.vrr.de/"
 TIMEOUT = aiohttp.ClientTimeout(total=15)
 HEADERS = {
     "User-Agent": f"ha-vrr-live/{VERSION} (+https://github.com/skdot92/ha-vrr-live)"
@@ -193,7 +195,7 @@ def _clean(text: str | None) -> str:
 
 
 class VrrClient:
-    """Talks to efa.vrr.de."""
+    """Talks to the VRR EFA interface."""
 
     def __init__(self, session: aiohttp.ClientSession, base_url: str = BASE_URL) -> None:
         self._session = session

@@ -10,12 +10,11 @@ from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .api import Departure
+from .api import ATTRIBUTION, Departure
 from .const import CONF_STOP_ID, DOMAIN
 from .coordinator import Profile, StopCoordinator
 
 TICK = timedelta(seconds=15)
-ATTRIBUTION = "Data: Verkehrsverbund Rhein-Ruhr (VRR), efa.vrr.de"
 
 
 class VrrEntity(CoordinatorEntity[StopCoordinator]):

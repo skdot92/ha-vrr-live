@@ -1,5 +1,5 @@
 /* VRR Live card – departure board for sensors created by the vrr_live integration. */
-const VERSION = "0.3.1";
+const VERSION = "0.4.0";
 
 const PRODUCT_STYLE = {
   longdistance: { bg: "#ffffff", fg: "#ec0016", border: "#ec0016", shape: "rect" },
@@ -20,13 +20,18 @@ const ROAD = new Set(["bus", "ondemand", "sev"]);
 const T = {
   de: {
     now: "jetzt", min: "Min.", cancelled: "Fällt aus", platform: "Gl.", stop: "Steig", direction: "Richtung",
-    none: "Keine Abfahrten", unavailable: "Nicht verfügbar", changed: "statt", stale: "Stand",
+    none: "Keine Abfahrten", unavailable: "Nicht verfügbar", changed: "statt", stale: "Stand", source: "Quelle",
   },
   en: {
     now: "now", min: "min", cancelled: "Cancelled", platform: "Pl.", stop: "Bay", direction: "towards",
-    none: "No departures", unavailable: "Unavailable", changed: "instead of", stale: "As of",
+    none: "No departures", unavailable: "Unavailable", changed: "instead of", stale: "As of", source: "Source",
   },
 };
+
+// Source attribution as requested by the VRR: their logo and a link to vrr.de.
+const VRR_LOGO = '<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 121.92 136.68"><path fill="#007e32" d="M 63.88672,0 L 63.88672,21.59178 L 103.26172,44.00878 L 103.26172,91.90917 L 63.88672,115.13671 L 63.88672,136.6748 L 121.91895,103.61327 L 121.91895,32.51952 L 63.88672,0"/><path fill="#55ab26" d="M 57.96387,0 L 0,32.51952 L 0,103.61327 L 57.96387,136.6748 L 57.96387,115.13671 L 18.58399,91.90917 L 18.58399,44.00878 L 57.96387,21.59178 L 57.96387,0"/><path fill="#007e32" d="M 27.29492,56.93358 L 33.24219,56.93358 L 39.0918,72.4414 L 39.16016,72.4414 L 45.10742,56.93358 L 50.68848,56.93358 L 40.92774,80.5957 L 36.74805,80.5957 L 27.29492,56.93358"/><path fill="#007e32" d="M 53.16406,56.93358 L 62.31445,56.93358 C 67.16309,56.93358 71.24024,58.60351 71.24024,64.1162 C 71.24024,67.42675 69.47266,70 66.13281,70.60546 L 72.14356,80.5957 L 65.89356,80.5957 L 60.94727,71.13768 L 58.37403,71.13768 L 58.37403,80.5957 L 53.16406,80.5957 L 53.16406,56.93358 z M 58.37403,66.72362 L 61.4502,66.72362 C 63.35449,66.72362 65.8252,66.66015 65.8252,64.08691 C 65.8252,61.71386 63.69141,61.34277 61.78711,61.34277 L 58.37403,61.34277 L 58.37403,66.72362"/><path fill="#007e32" d="M 74.81445,56.93358 L 83.97949,56.93358 C 88.823244,56.93358 92.900392,58.60351 92.900392,64.1162 C 92.900392,67.42675 91.132814,70 87.788088,70.60546 L 93.803713,80.5957 L 87.553713,80.5957 L 82.60742,71.13768 L 80.0293,71.13768 L 80.0293,80.5957 L 74.81445,80.5957 L 74.81445,56.93358 z M 80.0293,66.72362 L 83.10547,66.72362 C 85.00977,66.72362 87.490237,66.66015 87.490237,64.08691 C 87.490237,61.71386 85.34668,61.34277 83.44238,61.34277 L 80.0293,61.34277 L 80.0293,66.72362"/></svg>';
+const footer = (label) =>
+  `<a class="source" href="https://www.vrr.de/" target="_blank" rel="noopener noreferrer">${VRR_LOGO}<span>${label} vrr.de</span></a>`;
 
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -167,7 +172,7 @@ class VrrLiveCard extends HTMLElement {
     const header = cfg.hide_header
       ? ""
       : `<div class="header"><ha-icon icon="mdi:sign-direction"></ha-icon><div><div>${esc(title)}</div>${sub}</div></div>`;
-    return `<style>${STYLE}</style><ha-card>${header}<div class="list">${body}</div></ha-card>`;
+    return `<style>${STYLE}</style><ha-card>${header}<div class="list">${body}</div>${footer(this._t("source"))}</ha-card>`;
   }
 
   _rows(deps, directions) {
@@ -252,6 +257,9 @@ class VrrLiveCard extends HTMLElement {
 
 const STYLE = `
   ha-card { overflow: hidden; }
+  .source { display:flex; align-items:center; justify-content:flex-end; gap:5px; padding:4px 12px 8px; font-size:.7em; color: var(--secondary-text-color); text-decoration:none; }
+  .source svg { height:14px; width:auto; }
+  .source:hover span { text-decoration: underline; }
   .header { display:flex; align-items:flex-start; gap:10px; padding:14px 16px 8px; font-size:1.15em; font-weight:600; }
   .header ha-icon { color: var(--primary-color); margin-top:2px; }
   .sub { font-size:.72em; font-weight:400; color: var(--secondary-text-color); }
@@ -296,7 +304,7 @@ const TT = {
     search: "Suchen", searching: "Suche Verbindungen …", none: "Keine Verbindung gefunden", min: "Min.",
     transfers: (n) => (n === 0 ? "direkt" : n === 1 ? "1 Umstieg" : `${n} Umstiege`),
     walk: "Fußweg", platform: "Gl.", stop: "Steig", cancelled: "Fällt aus", tight: "knapper Umstieg",
-    towards: "Richtung", later: "Später", arrdelay: "Ankunft", noorigin: "Start fehlt: entity oder origin setzen",
+    towards: "Richtung", later: "Später", arrdelay: "Ankunft", noorigin: "Start fehlt: entity oder origin setzen", source: "Quelle",
     types: { stop: "mdi:bus-stop", address: "mdi:home-outline", street: "mdi:road-variant", poi: "mdi:map-marker-star-outline", locality: "mdi:city-variant-outline" },
   },
   en: {
@@ -304,7 +312,7 @@ const TT = {
     search: "Search", searching: "Searching connections …", none: "No connection found", min: "min",
     transfers: (n) => (n === 0 ? "direct" : n === 1 ? "1 change" : `${n} changes`),
     walk: "Walk", platform: "Pl.", stop: "Bay", cancelled: "Cancelled", tight: "tight change",
-    towards: "towards", later: "Later", arrdelay: "Arrival", noorigin: "No start: set entity or origin",
+    towards: "towards", later: "Later", arrdelay: "Arrival", noorigin: "No start: set entity or origin", source: "Source",
     types: { stop: "mdi:bus-stop", address: "mdi:home-outline", street: "mdi:road-variant", poi: "mdi:map-marker-star-outline", locality: "mdi:city-variant-outline" },
   },
 };
@@ -412,6 +420,7 @@ class VrrTripCard extends HTMLElement {
         </div>
         <div class="status"></div>
         <div class="results"></div>
+        ${footer(this._t("source"))}
       </ha-card>`;
     const $ = (s) => this.shadowRoot.querySelector(s);
     this._el = { input: $(".dest"), suggest: $(".suggest"), mode: $(".mode"), time: $(".time"), status: $(".status"), results: $(".results") };
