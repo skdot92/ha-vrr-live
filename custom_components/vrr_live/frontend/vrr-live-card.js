@@ -295,6 +295,205 @@ const STYLE = `
 `;
 
 /* ------------------------------------------------------------------------------
+ * Leave card: "leave in 4 min" for the next departure you can still catch.
+ * ---------------------------------------------------------------------------- */
+
+const TL = {
+  de: {
+    leave_in: (n) => `In ${n} Min. los`, leave_now: "Jetzt los!", at: "ab", walk: (n) => `${n} Min. Fußweg`,
+    then: "Danach", none: "Keine erreichbare Abfahrt", unavailable: "Nicht verfügbar", cancelled: "fällt aus",
+    platform: "Gl.", stop: "Steig", changed: "statt", stale: "Stand", source: "Quelle", min: "Min.",
+  },
+  en: {
+    leave_in: (n) => `Leave in ${n} min`, leave_now: "Leave now!", at: "at", walk: (n) => `${n} min walk`,
+    then: "Then", none: "No reachable departure", unavailable: "Unavailable", cancelled: "cancelled",
+    platform: "Pl.", stop: "Bay", changed: "instead of", stale: "As of", source: "Source", min: "min",
+  },
+};
+
+const lineBadge = (d, cls = "") => {
+  const s = PRODUCT_STYLE[d.product] || PRODUCT_STYLE.other;
+  return `<span class="badge ${s.shape} ${cls}" style="background:${s.bg};color:${s.fg};${
+    s.border ? `box-shadow: inset 0 0 0 2px ${s.border};` : ""
+  }">${esc(d.line)}</span>`;
+};
+
+class VrrLeaveCard extends VrrLiveCard {
+  static getStubConfig(hass) {
+    return VrrLiveCard.getStubConfig(hass);
+  }
+
+  static getConfigForm() {
+    return {
+      schema: [
+        { name: "entity", required: true, selector: { entity: { filter: { integration: "vrr_live", domain: "sensor" } } } },
+        { name: "title", selector: { text: {} } },
+        {
+          type: "grid",
+          name: "",
+          schema: [
+            { name: "walk_time", selector: { number: { min: 0, max: 60, mode: "box", unit_of_measurement: "min" } } },
+            { name: "warn_at", selector: { number: { min: 0, max: 30, mode: "box", unit_of_measurement: "min" } } },
+            { name: "show_next", selector: { number: { min: 0, max: 5, mode: "box" } } },
+            { name: "hide_header", selector: { boolean: {} } },
+          ],
+        },
+      ],
+      // HA passes localize, not hass, here; it sets <html lang> to the UI language.
+      computeLabel: (s) => {
+        const de = (document.documentElement.lang || "en").startsWith("de");
+        const labels = de
+          ? { title: "Titel", walk_time: "Fußweg (Min.)", warn_at: "Gelb ab (Min. vorher)", show_next: "Weitere Abfahrten", hide_header: "Kopfzeile ausblenden" }
+          : { title: "Title", walk_time: "Walk time (min)", warn_at: "Amber from (min before)", show_next: "Further departures", hide_header: "Hide header" };
+        return labels[s.name];
+      },
+      computeHelper: (s) => {
+        const de = (document.documentElement.lang || "en").startsWith("de");
+        if (s.name !== "walk_time") return undefined;
+        return de ? "Leer = Fußweg aus den Optionen des Eintrags" : "Empty = walking time from the entry's options";
+      },
+    };
+  }
+
+  setConfig(config) {
+    if (!config || !config.entity) throw new Error("entity is required");
+    this._config = { warn_at: 3, show_next: 2, ...config };
+    this._html = null;
+    this._render();
+  }
+
+  connectedCallback() {
+    clearInterval(this._timer);
+    // Seconds matter here: "leave now" should not lag behind by 15 s.
+    this._timer = setInterval(() => this._render(), 5000);
+    this._render();
+  }
+
+  getCardSize() {
+    return 3;
+  }
+
+  _t(key) {
+    return (TL[this._lang()] || TL.en)[key];
+  }
+
+  _build() {
+    const cfg = this._config;
+    const st = this._hass.states[cfg.entity];
+    const a = st?.attributes || {};
+    const title = cfg.title ?? a.stop_name ?? a.friendly_name ?? cfg.entity;
+    const sensorWalk = Math.max(Number(a.offset) || 0, 0);
+    const walk = Number.isFinite(Number(cfg.walk_time)) && cfg.walk_time !== "" && cfg.walk_time != null
+      ? Math.max(Number(cfg.walk_time), 0)
+      : sensorWalk;
+
+    let body;
+    let level = "idle";
+    let stale = "";
+    if (!st || st.state === "unavailable" || !Array.isArray(a.departures)) {
+      body = `<div class="empty">${this._t("unavailable")}</div>`;
+    } else {
+      const now = Date.now();
+      const deps = a.departures
+        .filter((d) => d && typeof d === "object")
+        .map((d) => ({ ...d, leave: (Date.parse(d.time) - now) / 1000 - walk * 60 }))
+        .filter((d) => Number.isFinite(d.leave) && d.leave >= 0);
+      const running = deps.filter((d) => !d.cancelled);
+      const next = running[0];
+
+      if (!next) {
+        body = `<div class="empty">${this._t("none")}</div>`;
+      } else {
+        const mins = Math.floor(next.leave / 60);
+        level = mins <= 0 ? "now" : mins <= (Number(cfg.warn_at) || 0) ? "soon" : "ok";
+        const big = mins <= 0 ? this._t("leave_now") : this._t("leave_in")(mins);
+
+        const plat = cleanPlatform(next.platform);
+        const platLabel = this._t(ROAD.has(next.product) ? "stop" : "platform");
+        const bits = [`${this._t("at")} ${this._clock(next.time)}`];
+        if (next.delay > 0) bits.push(`<span class="late">+${next.delay}</span>`);
+        if (plat) {
+          bits.push(
+            `<span class="${next.platform_changed ? "changed" : ""}">${esc(/^\d/.test(plat) ? `${platLabel} ${plat}` : plat)}${
+              next.platform_changed && next.planned_platform
+                ? ` ${this._t("changed")} ${esc(cleanPlatform(next.planned_platform))}`
+                : ""
+            }</span>`
+          );
+        }
+        if (walk) bits.push(this._t("walk")(walk));
+
+        // A cancelled departure we would otherwise have taken deserves a mention.
+        const skipped = deps.filter((d) => d.cancelled && d.leave < next.leave);
+        const warn = skipped.length
+          ? `<div class="warn"><ha-icon icon="mdi:alert-circle-outline"></ha-icon>${skipped
+              .map((d) => `${esc(d.line)} ${this._clock(d.time)} ${this._t("cancelled")}`)
+              .join(" · ")}</div>`
+          : next.delay_reason
+            ? `<div class="warn"><ha-icon icon="mdi:alert-circle-outline"></ha-icon>${esc(next.delay_reason)}</div>`
+            : "";
+
+        const later = running.slice(1, 1 + (Number(cfg.show_next) || 0));
+        const thenRow = later.length
+          ? `<div class="then"><span class="then-label">${this._t("then")}</span>${later
+              .map(
+                (d) =>
+                  `<span class="opt">${lineBadge(d, "small")}<span>${Math.floor(d.leave / 60)}<small> ${this._t("min")}</small></span></span>`
+              )
+              .join("")}</div>`
+          : "";
+
+        body = `
+          <div class="hero">
+            <div class="big">${big}</div>
+            <div class="what">${lineBadge(next)}<span class="dest"><span class="arrow">→</span> ${esc(next.destination)}</span></div>
+            <div class="meta">${bits.join(" · ")}</div>
+            ${warn}
+          </div>
+          ${thenRow}`;
+      }
+
+      const fetched = Date.parse(a.fetched_at);
+      if (Number.isFinite(fetched) && now - fetched > 3 * 60000) {
+        stale = `<div class="stale"><ha-icon icon="mdi:cloud-alert"></ha-icon>${this._t("stale")} ${this._clock(a.fetched_at)}</div>`;
+      }
+    }
+
+    const header = cfg.hide_header
+      ? stale
+      : `<div class="header"><ha-icon icon="mdi:walk"></ha-icon><div><div>${esc(title)}</div>${stale}</div></div>`;
+    return `<style>${LEAVE_STYLE}</style><ha-card class="lvl-${level}">${header}${body}${footer(this._t("source"))}</ha-card>`;
+  }
+}
+
+const LEAVE_STYLE = `
+  ${STYLE}
+  ha-card { --lvl: var(--secondary-text-color); }
+  ha-card.lvl-ok { --lvl: var(--success-color, #2e7d32); }
+  ha-card.lvl-soon { --lvl: var(--warning-color, #f39200); }
+  ha-card.lvl-now { --lvl: var(--error-color, #db4437); }
+  .hero { margin: 4px 12px 8px; padding: 14px 16px; border-radius: 12px;
+          background: color-mix(in srgb, var(--lvl) 14%, transparent);
+          border-left: 5px solid var(--lvl); }
+  .big { font-size: 2em; font-weight: 700; line-height: 1.1; color: var(--lvl); font-variant-numeric: tabular-nums; }
+  .lvl-now .big { animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .55; } }
+  @media (prefers-reduced-motion: reduce) { .lvl-now .big { animation: none; } }
+  .what { display:flex; align-items:center; gap:8px; margin-top:10px; min-width:0; }
+  .what .dest { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-weight:500; }
+  .meta { margin-top:4px; font-size:.85em; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+  .meta .changed { color: var(--warning-color, #f39200); font-weight:700; }
+  .warn { display:flex; gap:4px; align-items:center; margin-top:6px; font-size:.8em; color: var(--warning-color, #f39200); }
+  .warn ha-icon { --mdc-icon-size:16px; flex:none; }
+  .then { display:flex; flex-wrap:wrap; align-items:center; gap:6px 14px; padding: 2px 16px 6px; font-size:.9em; }
+  .then-label { color: var(--secondary-text-color); font-size:.85em; }
+  .opt { display:inline-flex; align-items:center; gap:6px; font-weight:600; font-variant-numeric: tabular-nums; }
+  .opt small { font-weight:400; color: var(--secondary-text-color); }
+  .badge.small { min-width:34px; height:20px; font-size:.75em; }
+  .stale { padding: 0 16px; }
+`;
+
+/* ------------------------------------------------------------------------------
  * Trip planner card: fixed start stop, destination with suggestions, favourites.
  * ---------------------------------------------------------------------------- */
 
@@ -735,6 +934,16 @@ if (!customElements.get("vrr-live-card")) {
     type: "vrr-live-card",
     name: "VRR Live",
     description: "Live departures for VRR stops (Rhein-Ruhr)",
+    preview: true,
+    documentationURL: "https://github.com/skdot92/ha-vrr-live",
+  });
+}
+if (!customElements.get("vrr-leave-card")) {
+  customElements.define("vrr-leave-card", VrrLeaveCard);
+  window.customCards.push({
+    type: "vrr-leave-card",
+    name: "VRR Live – Losgehen",
+    description: "When to leave for the next departure you can still catch",
     preview: true,
     documentationURL: "https://github.com/skdot92/ha-vrr-live",
   });
