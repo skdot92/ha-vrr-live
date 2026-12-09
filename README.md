@@ -36,6 +36,8 @@ attribution at the VRR's request. This is a community project, not a VRR product
 - **Light on the public API:** all entries for the same stop share one request,
   requests are sized to your filters, minimum interval 60 s with jitter and
   back-off on errors. Short outages keep showing the last data for 5 minutes.
+- **Leave card** `custom:vrr-leave-card`: "Leave in 4 min" for the next
+  departure you can still catch, with urgency colours.
 - **Trip planner card** `custom:vrr-trip-card`: fixed start stop, destination
   with suggestions, favourites, transfers, platforms, walking, delays.
 - **Card** `custom:vrr-live-card` ships with the integration and is loaded
@@ -97,6 +99,27 @@ hide_header: false
 ```
 
 The card also has a visual editor and appears in the card picker as *VRR Live*.
+
+## Leave card
+
+Big "Leave in 4 min" for the next departure you can still catch, coloured by
+urgency (green → amber → red "Leave now!"), with the line, departure time,
+delay, platform and the next options. Cancelled departures you would have
+taken are mentioned. Good for a hallway tablet.
+
+```yaml
+type: custom:vrr-leave-card
+entity: sensor.hagen_grundschotteler_str_departures
+# optional
+title: Bus to work
+walk_time: 6      # minutes to the stop; default = the entry's walking time
+warn_at: 3        # amber from this many minutes before you have to leave
+show_next: 2      # further options below (0 = none)
+hide_header: false
+```
+
+Tip: set the walking time in the entry's options, so the sensor and the
+"leave now" automation use the same value.
 
 ## Trip planner card
 
