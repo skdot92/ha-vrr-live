@@ -38,9 +38,15 @@ unverändert.
 
 1. `commute_origin` – Textfeld `query` (min. 2 Zeichen) → `search_locations(query, 10)`.
    Leeres Ergebnis → Fehler `no_locations` am Feld; `VrrApiError` → `cannot_connect`.
+   Als Start sind nur die Typen `stop`, `address` und `poi` zulässig (bei `street` oder
+   `locality` gibt es keinen sinnvollen Losgeh-Zeitpunkt); bleibt nach dem Filtern nichts
+   übrig → `no_locations`.
    Danach Schritt `commute_origin_pick`: Auswahl (`SelectSelector`, Modus LIST) mit
-   Label `"<name> · <Typ> · <locality>"` (Typ übersetzt, `locality` nur wenn vorhanden).
-2. `commute_destination` / `commute_destination_pick` – identisch für das Ziel.
+   Label `"<name> · <Typ> · <locality>"` (`locality` nur wenn vorhanden und nicht schon im
+   Namen enthalten). Typnamen englisch wie die übrigen API-Texte: Stop, Address, Street,
+   Place, Town.
+2. `commute_destination` / `commute_destination_pick` – identisch für das Ziel (alle Typen
+   zulässig).
    Ziel gleich Start → Fehler `same_location`.
 3. `commute_name` – optionales Textfeld `name`. Standard-Titel:
    `"<kurz(Start)> → <kurz(Ziel)>"` mit dem bestehenden `_short_stop`.
@@ -58,7 +64,8 @@ unverändert.
 }
 ```
 
-Einträge ohne `kind` sind Haltestellen-Einträge. Keine Migration, kein Versionssprung.
+Einträge ohne `kind` sind Haltestellen-Einträge. Keine Migration, kein Versionssprung;
+`async_migrate_entry` überspringt Commute-Einträge (sie haben kein `stop_id`).
 
 ### `entry.options` (Options-Flow mit Reload)
 
@@ -66,16 +73,17 @@ Einträge ohne `kind` sind Haltestellen-Einträge. Keine Migration, kein Version
 |---|---|---|---|
 | `access_time` | 0 bei `origin_type != "stop"`, sonst 3 | 0–60 min | Weg zum Start, wird von der Abfahrt abgezogen |
 | `connections` | 3 | 1–6 | Anzahl im Attribut `connections` |
-| `lead_time` | 2 | 0–30 min | Vorwarnzeit für `leave_now` |
+| `lead_time` | 2 | 1–30 min | Vorwarnzeit für `leave_now` |
 | `delay_threshold` | 5 | 1–60 min | ab hier `disruption` an |
-| `scan_interval` | 120 | 60–3600 s | Intervall (im Fenster bzw. ohne Fenster) |
+| `scan_interval` | 120 | 60–3600 s | Intervall im Fenster; **ohne Fenster mindestens 600 s** (Trip-Antworten sind ~1 MB) |
 | `window_days` | leer | Mo–So (Mehrfachauswahl) | leer = kein Fenster |
 | `window_start` | – | `TimeSelector` | Fensterbeginn |
 | `window_end` | – | `TimeSelector` | Fensterende |
 | `idle_interval` | 0 | 0 oder 300–86400 s | Intervall außerhalb des Fensters; 0 = kein Polling |
 
 Ein Fenster gilt nur, wenn `window_days`, `window_start` und `window_end` gesetzt sind.
-Ist nur ein Teil gesetzt → Fehler `incomplete_window` im Options-Flow.
+Ist nur ein Teil gesetzt → Fehler `incomplete_window` im Options-Flow (leere Liste
+`window_days` zählt als nicht gesetzt). `0 < idle_interval < 300` → `idle_too_short`.
 `access_time` wird beim Anlegen anhand von `origin_type` vorbelegt.
 
 ## 2. Coordinator, Polling, Auswertung
@@ -86,11 +94,14 @@ Neue Datei `custom_components/vrr_live/commute.py`.
 
 - `in_window(now_local, days, start, end) -> bool` – `days` als Wochentag-Indizes
   (0 = Montag). Bei `end <= start` läuft das Fenster über Mitternacht; maßgeblich ist
-  der Wochentag des **Fensterbeginns**. `now_local` ist in der HA-Zeitzone
+  der Wochentag des **Fensterbeginns**. Start inklusiv, Ende exklusiv. `now_local` ist in der HA-Zeitzone
   (`dt_util.now()`). Ohne Fenster gilt der Commute als immer „im Fenster“.
 - `next_window_start(now_local, days, start) -> datetime` – nächster Fensterbeginn
   strikt nach `now_local`.
 - `evaluate(journeys, now, *, access, lead, threshold, count) -> CommuteState`:
+  - Journeys ohne `departure` werden ignoriert.
+  - **Gleiche Abfahrt, andere Route:** pro Abfahrtszeit nur die Journey mit der
+    frühesten Ankunft (bei Gleichstand die erste der API-Reihenfolge).
   - Kandidaten = Journeys mit `departure − access ≥ now`, nach `departure` sortiert.
   - **Aktuell** = erster Kandidat ohne Ausfall (`cancelled` einer Fahrt-Leg).
   - `leave_at = aktuell.departure − access`.
@@ -98,7 +109,9 @@ Neue Datei `custom_components/vrr_live/commute.py`.
   - `problems` (Liste, leer = keine):
     - `{"type": "cancelled_skipped", "departure": …}` je ausgefallenem Kandidaten vor der aktuellen,
     - `{"type": "delay", "delay": max_delay}` wenn `max_delay ≥ threshold`,
-    - `{"type": "tight_transfer", "at": [...]}` wenn `tight_transfers` nicht leer.
+    - `{"type": "tight_transfer", "at": [...]}` für Umstiege, die **durch Verspätung**
+      knapp werden: Echtzeit-Lücke < 2 min, geplante Lücke ≥ 2 min. Planmäßig knappe
+      Umstiege lösen keine Störung aus (sie stehen weiter in `connections[].tight_transfers`).
   - `connections` = die ersten `count` Kandidaten (inkl. ausgefallener) als
     `Journey.as_dict()` plus `leave_at`.
   - Keine aktuelle Verbindung → `CommuteState` mit `current = None`.
@@ -112,19 +125,26 @@ Neue Datei `custom_components/vrr_live/commute.py`.
 - Anfrage: `client.plan_trip(origin_id, destination_id, when=now + access,
   arrive_by=False, count=min(connections + 2, 8))`.
 - `TripError` → `CommuteData([], now)` (kein Fehler, Debug-Log).
-- `VrrApiError` → `UpdateFailed`, Backoff wie bei `StopCoordinator`
-  (Verdopplung bis 4×, max. 15 min). Die letzten guten Daten bleiben
+- `VrrApiError` → `UpdateFailed`. Die letzten guten Daten bleiben
   `STALE_AFTER_SECONDS` (5 min) gültig.
-- Intervall nach jedem Update (`_set_interval`):
-  - kein Fenster → `scan_interval + jitter`,
+- Intervall nach jedem Update (`_set_interval`). Basis:
+  - kein Fenster → `max(scan_interval, 600) + jitter`,
   - im Fenster → `scan_interval + jitter`,
-  - außerhalb, `idle_interval > 0` → `idle_interval`,
-  - außerhalb, `idle_interval == 0` → Zeit bis `next_window_start`
-    (die erste Abfrage im Fenster liegt damit genau am Fensterbeginn).
-- Ist im Fenster (oder ohne Fenster) keine erreichbare Verbindung mehr übrig, ruft
-  der Tick `async_request_refresh()` auf (vom Coordinator entprellt).
-- Setup: immer ein erster Refresh, auch außerhalb des Fensters. Schlägt er mit
-  `UpdateFailed` fehl → `ConfigEntryNotReady`.
+  - außerhalb, `idle_interval > 0` → `min(idle_interval, bis next_window_start + 5 s)`,
+  - außerhalb, `idle_interval == 0` → bis `next_window_start + 5 s`.
+  Die 5 s Toleranz sorgen dafür, dass der Abruf sicher *im* Fenster liegt
+  (`loop.call_at` rundet ab). Zeitdifferenzen werden in UTC gerechnet
+  (`dt_util.as_utc`), sonst stimmen sie an Tagen mit Zeitumstellung nicht.
+- **Nachladen ohne Tick-Logik:** Im Fenster (bzw. ohne Fenster) wird die Basis auf die
+  Zeit bis zur Losgehzeit der *letzten* abgerufenen Verbindung gedeckelt, mindestens
+  60 s. Sind alle bekannten Verbindungen verpasst, kommt also automatisch ein neuer
+  Abruf. Ein leeres Ergebnis (`TripError`, 0 Verbindungen) bleibt beim Basisintervall –
+  kein Abruf-Sturm.
+- Fehler: im Fenster (bzw. ohne Fenster) Backoff wie bei `StopCoordinator`
+  (Verdopplung bis 4×, max. 15 min); außerhalb des Fensters kein Backoff, sondern die
+  Basis von oben (sonst würde nachts alle 15 min abgefragt).
+- Setup: `async_config_entry_first_refresh()`, auch außerhalb des Fensters; Fehler →
+  `ConfigEntryNotReady`. Shutdown übernimmt HA über `config_entry=entry`.
 
 ### Gemeinsame Logik
 
@@ -144,7 +164,8 @@ und holen die Commute-Entities aus `commute_entities.py`.
 
 Der 15-s-Tick aus `VrrEntity` wird in einen Mixin `TickMixin` (in `entity.py`)
 ausgelagert; `VrrEntity` und `CommuteEntity` nutzen ihn. `CommuteEntity` berechnet
-`evaluate(...)` je Tick und schreibt den State nur bei geänderter Signatur.
+`evaluate(...)` je Tick und schreibt den State nur bei geänderter Signatur
+(die Signatur von `leave_at` enthält auch `in_window`).
 
 Gerät: Name = Eintragstitel, Hersteller wie bisher, Modell `"<origin_name> →
 <destination_name>"`, `entry_type = SERVICE`. `unique_id = "<entry_id>_<key>"`.

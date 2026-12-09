@@ -9,6 +9,8 @@ Includes a departure-board card in the spirit of the MVG Live card.
 > Haltestelle suchen, **Richtung wählen** (jede Haltestellenseite einzeln), fertig.
 > Du bekommst einen Abfahrts-Sensor, einen Sensor „Nächste Abfahrt“ für Automationen,
 > einen Störungs-Sensor und eine Abfahrtstafel-Karte, die automatisch geladen wird.
+> Neu: eine **Pendelstrecke** (Start → Ziel) liefert dir, wann du losgehen musst – als Sensor
+> und als „Jetzt losgehen“-Schalter für Automationen, optional nur in einem Zeitfenster.
 
 <a href="https://www.vrr.de/"><img src="docs/vrr-logo.svg" alt="VRR" height="40" align="right"></a>
 
@@ -36,6 +38,9 @@ attribution at the VRR's request. This is a community project, not a VRR product
 - **Light on the public API:** all entries for the same stop share one request,
   requests are sized to your filters, minimum interval 60 s with jitter and
   back-off on errors. Short outages keep showing the last data for 5 minutes.
+- **Commute:** pick a start and a destination and get the time to leave for
+  the next connection, arrival, duration and a "leave now" flag, optionally
+  only inside a daily time window (see [Commute](#commute)).
 - **Trip planner card** `custom:vrr-trip-card`: fixed start stop, destination
   with suggestions, favourites, transfers, platforms, walking, delays.
 - **Card** `custom:vrr-live-card` ships with the integration and is loaded
@@ -131,6 +136,55 @@ response_variable: trip
 ```
 
 `vrr_live.search_location` (`query`) returns matching stops, addresses and places.
+
+## Commute
+
+A commute entry watches one route (start → destination) instead of a stop and
+tells you when to leave. Add it via *Add integration → VRR Live → Commute*:
+
+1. Search the **start** and pick it. Only a stop, an address or a place of
+   interest is possible (streets and towns have no meaningful leave time).
+2. Search the **destination** and pick it (any type).
+3. Optionally give the entry a **name**. The default is `<start> → <destination>`.
+
+The same start/destination pair can only be added once. Everything else is set
+under *Configure*:
+
+| Option | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| Access time | preset to 3 min for a stop at creation, 0 otherwise | 0–60 min | walk to the start, subtracted from the departure |
+| Connections | 3 | 1–6 | number of connections in the `connections` attribute |
+| Lead time | 2 min | 1–30 min | how early `leave_now` turns on |
+| Delay threshold | 5 min | 1–60 min | from this delay on `disruption` turns on |
+| Update interval | 120 s | 60–3600 s | polling inside the window (at least 600 s without a window) |
+| Window days | empty | Mon–Sun | empty = no window |
+| Window start / end | – | time | daily window, may cross midnight |
+| Idle interval | 0 | 0 or 300–86400 s | polling outside the window, 0 = no polling until the next window starts |
+
+A window only applies if days, start and end are all set, otherwise the form
+reports an error. **Setting a time window is recommended:** trip responses are
+large (about 1 MB), so without a window the integration polls no more often than every
+10 minutes, whatever interval you choose.
+
+| Entity (entry "Work") | State | Attributes |
+| --- | --- | --- |
+| `sensor.work_leave_at` | time to leave for the current connection | `connections`, `summary`, `access_time`, `in_window`, `origin`, `destination` |
+| `sensor.work_arrival` | arrival of the current connection | `planned`, `delay` |
+| `sensor.work_duration` | duration in minutes | `interchanges` |
+| `binary_sensor.work_leave_now` | on during the lead time before the leave time, only inside the time window (if one is set); turns off once the leave time has passed | `leave_at`, `line` |
+| `binary_sensor.work_disruption` | on if a cancelled connection had to be skipped, the current connection is delayed by at least the delay threshold, or a delay makes a transfer tight (< 2 min); planned-tight transfers do not count | `problems` (types `cancelled_skipped`, `delay`, `tight_transfer`) |
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.work_leave_now
+    to: "on"
+actions:
+  - action: notify.mobile_app_phone
+    data:
+      message: >
+        Leave now: {{ state_attr('binary_sensor.work_leave_now', 'line') }}
+```
 
 ## Automations
 

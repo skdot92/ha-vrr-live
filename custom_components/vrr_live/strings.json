@@ -3,12 +3,9 @@
     "step": {
       "user": {
         "title": "VRR Live",
-        "description": "Search for a stop in the VRR network (e.g. \"Essen Hbf\").",
-        "data": {
-          "query": "Stop"
-        },
-        "data_description": {
-          "query": "Name of the stop, optionally with the town."
+        "menu_options": {
+          "stop_search": "Stop (departures)",
+          "commute_origin": "Commute"
         }
       },
       "stop": {
@@ -28,11 +25,68 @@
           "directions": "Only departures leaving from these stop sides. Empty = all.",
           "name": "Default: stop name plus direction."
         }
+      },
+      "stop_search": {
+        "title": "VRR Live",
+        "description": "Search for a stop in the VRR network (e.g. \"Essen Hbf\").",
+        "data": {
+          "query": "Stop"
+        },
+        "data_description": {
+          "query": "Name of the stop, optionally with the town."
+        }
+      },
+      "commute_origin": {
+        "title": "Commute: start",
+        "description": "Where does your commute start? Enter a stop, address or place.",
+        "data": {
+          "query": "Search"
+        },
+        "data_description": {
+          "query": "Name, address or place, optionally with the town."
+        }
+      },
+      "commute_destination": {
+        "title": "Commute: destination",
+        "description": "Where does it end? Enter a stop, address or place.",
+        "data": {
+          "query": "Search"
+        },
+        "data_description": {
+          "query": "Name, address or place, optionally with the town."
+        }
+      },
+      "commute_origin_pick": {
+        "title": "Choose start",
+        "data": {
+          "location": "Location"
+        }
+      },
+      "commute_destination_pick": {
+        "title": "Choose destination",
+        "data": {
+          "location": "Location"
+        }
+      },
+      "commute_name": {
+        "title": "Name",
+        "description": "Commute from **{origin}** to **{destination}**.",
+        "data": {
+          "name": "Name (optional)"
+        },
+        "data_description": {
+          "name": "Default: start → destination."
+        }
       }
     },
     "error": {
       "cannot_connect": "Could not reach efa.vrr.de.",
-      "no_stops": "No stop found."
+      "no_stops": "No stop found.",
+      "no_locations": "No matching location found.",
+      "same_location": "Start and destination must be different."
+    },
+    "abort": {
+      "already_configured": "This commute is already configured."
     }
   },
   "options": {
@@ -63,7 +117,36 @@
           "delay_threshold": "The problem sensor turns on at this delay or for a cancellation.",
           "scan_interval": "Seconds between requests (min. 60). All entries for the same stop share one request."
         }
+      },
+      "commute": {
+        "title": "Commute settings",
+        "data": {
+          "access_time": "Time to the start",
+          "connections": "Connections",
+          "lead_time": "Lead time",
+          "delay_threshold": "Delay threshold",
+          "scan_interval": "Update interval",
+          "window_days": "Active weekdays",
+          "window_start": "Active from",
+          "window_end": "Active until",
+          "idle_interval": "Update interval outside the window"
+        },
+        "data_description": {
+          "access_time": "Minutes you need to reach the start (0–60). Journeys are planned from this much later.",
+          "connections": "How many connections to keep (1–6).",
+          "lead_time": "Minutes before leaving at which 'Leave now' turns on (1–30).",
+          "delay_threshold": "The disruption sensor turns on at this delay or for a cancellation (1–60 min).",
+          "scan_interval": "Seconds between requests (60–3600). Without an active window at least 600 s are used.",
+          "window_days": "Weekdays on which the commute is active. Empty = always (together with the times).",
+          "window_start": "Start of the daily window. Set weekdays, start and end together or none.",
+          "window_end": "End of the daily window.",
+          "idle_interval": "Seconds between requests outside the window. 0 = no updates, otherwise at least 300."
+        }
       }
+    },
+    "error": {
+      "incomplete_window": "Set weekdays, start and end together – or leave all three empty.",
+      "idle_too_short": "Use 0 (off) or at least 300 seconds."
     }
   },
   "selector": {
@@ -82,6 +165,17 @@
         "ferry": "Ferry",
         "other": "Other"
       }
+    },
+    "weekdays": {
+      "options": {
+        "0": "Monday",
+        "1": "Tuesday",
+        "2": "Wednesday",
+        "3": "Thursday",
+        "4": "Friday",
+        "5": "Saturday",
+        "6": "Sunday"
+      }
     }
   },
   "entity": {
@@ -91,10 +185,25 @@
       },
       "next_departure": {
         "name": "Next departure"
+      },
+      "leave_at": {
+        "name": "Leave at"
+      },
+      "arrival": {
+        "name": "Arrival"
+      },
+      "duration": {
+        "name": "Duration"
       }
     },
     "binary_sensor": {
       "problem": {
+        "name": "Disruption"
+      },
+      "leave_now": {
+        "name": "Leave now"
+      },
+      "disruption": {
         "name": "Disruption"
       }
     }
