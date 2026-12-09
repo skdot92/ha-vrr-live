@@ -339,6 +339,19 @@ class VrrLeaveCard extends VrrLiveCard {
           ],
         },
       ],
+      // HA passes localize, not hass, here; it sets <html lang> to the UI language.
+      computeLabel: (s) => {
+        const de = (document.documentElement.lang || "en").startsWith("de");
+        const labels = de
+          ? { title: "Titel", walk_time: "Fußweg (Min.)", warn_at: "Gelb ab (Min. vorher)", show_next: "Weitere Abfahrten", hide_header: "Kopfzeile ausblenden" }
+          : { title: "Title", walk_time: "Walk time (min)", warn_at: "Amber from (min before)", show_next: "Further departures", hide_header: "Hide header" };
+        return labels[s.name];
+      },
+      computeHelper: (s) => {
+        const de = (document.documentElement.lang || "en").startsWith("de");
+        if (s.name !== "walk_time") return undefined;
+        return de ? "Leer = Fußweg aus den Optionen des Eintrags" : "Empty = walking time from the entry's options";
+      },
     };
   }
 
