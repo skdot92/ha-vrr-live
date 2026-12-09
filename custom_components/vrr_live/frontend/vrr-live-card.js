@@ -728,25 +728,41 @@ const TRIP_STYLE = `
            color: var(--primary-color); font: inherit; }
 `;
 
-window.customCards = window.customCards || [];
-if (!customElements.get("vrr-live-card")) {
-  customElements.define("vrr-live-card", VrrLiveCard);
-  window.customCards.push({
+const CARDS = [
+  [VrrLiveCard, {
     type: "vrr-live-card",
     name: "VRR Live",
     description: "Live departures for VRR stops (Rhein-Ruhr)",
     preview: true,
-    documentationURL: "https://github.com/skdot92/ha-vrr-live",
-  });
-}
-if (!customElements.get("vrr-trip-card")) {
-  customElements.define("vrr-trip-card", VrrTripCard);
-  window.customCards.push({
+  }],
+  [VrrTripCard, {
     type: "vrr-trip-card",
     name: "VRR Live – Fahrt planen",
     description: "Plan trips from a VRR stop: transfers, platforms, walking, real-time delays",
     preview: false,
-    documentationURL: "https://github.com/skdot92/ha-vrr-live",
-  });
-  console.info(`%c VRR-LIVE %c ${VERSION} `, "background:#7a1f6f;color:#fff", "background:#ddd;color:#000");
+  }],
+];
+
+// Home Assistant (2026.x) installs the scoped custom element registry polyfill in
+// every browser; it replaces window.customElements with a new registry while app.js
+// evaluates. Integration modules (add_extra_js_url) are imported in parallel with
+// app.js, so this file can run first and would define its elements in the native
+// registry, which HA no longer looks at ("Custom element doesn't exist").
+// So on the HA page, wait until <home-assistant> is defined (the registry is final
+// by then) and only then register, always against the current window.customElements.
+function registerCards() {
+  window.customCards = window.customCards || [];
+  for (const [cls, info] of CARDS) {
+    if (!customElements.get(info.type)) customElements.define(info.type, cls);
+    if (!window.customCards.some((c) => c.type === info.type)) {
+      window.customCards.push({ ...info, documentationURL: "https://github.com/skdot92/ha-vrr-live" });
+    }
+  }
 }
+
+if (document.querySelector("home-assistant") && !customElements.get("home-assistant")) {
+  customElements.whenDefined("home-assistant").then(registerCards);
+} else {
+  registerCards();
+}
+console.info(`%c VRR-LIVE %c ${VERSION} `, "background:#7a1f6f;color:#fff", "background:#ddd;color:#000");
