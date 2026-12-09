@@ -144,5 +144,7 @@ def test_cards_cite_vrr() -> None:
     """The VRR asked for its logo and a link to vrr.de as the source."""
     card = (ROOT / "custom_components/vrr_live/frontend/vrr-live-card.js").read_text()
     # Every card defined in the file renders the source footer.
-    assert card.count("${footer(") == card.count("customElements.define(") == 3
+    cards = re.findall(r'^  \[\w+, \{\n    type: "(vrr-[\w-]+)"', card, re.M)
+    assert cards == ["vrr-live-card", "vrr-leave-card", "vrr-trip-card"]
+    assert card.count("${footer(") == len(cards)
     assert 'href="https://www.vrr.de/"' in card and "const VRR_LOGO = '<svg" in card
