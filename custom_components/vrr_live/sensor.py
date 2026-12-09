@@ -11,6 +11,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import VrrConfigEntry
 from .api import Departure
+from .commute import is_commute
+from .commute_entities import sensors as commute_sensors
 from .entity import VrrEntity
 
 PARALLEL_UPDATES = 0
@@ -35,6 +37,9 @@ async def async_setup_entry(
     entry: VrrConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
+    if is_commute(entry):
+        async_add_entities(commute_sensors(entry))
+        return
     data = entry.runtime_data
     async_add_entities(
         [

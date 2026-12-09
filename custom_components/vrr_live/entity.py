@@ -17,28 +17,13 @@ from .coordinator import Profile, StopCoordinator
 TICK = timedelta(seconds=15)
 
 
-class VrrEntity(CoordinatorEntity[StopCoordinator]):
-    _attr_has_entity_name = True
-    _attr_attribution = ATTRIBUTION
+class TickMixin:
+    """Recompute on every coordinator update and on a short tick; write only on change.
 
-    def __init__(self, coordinator: StopCoordinator, profile: Profile, entry, key: str) -> None:
-        super().__init__(coordinator)
-        self.profile = profile
-        self._attr_translation_key = key
-        self._attr_unique_id = f"{entry.entry_id}_{key}"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, entry.entry_id)},
-            name=entry.title,
-            manufacturer="VRR (inoffiziell / unofficial)",
-            model=entry.data[CONF_STOP_ID],
-            entry_type=DeviceEntryType.SERVICE,
-            configuration_url="https://haltestellenmonitor.vrr.de/",
-        )
-        self._fingerprint: Any = None
+    Mix in before ``CoordinatorEntity``. Subclasses implement ``_compute``.
+    """
 
-    @property
-    def available(self) -> bool:
-        return self.coordinator.data is not None and self.coordinator.fresh
+    _fingerprint: Any = None
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -56,10 +41,6 @@ class VrrEntity(CoordinatorEntity[StopCoordinator]):
         self._recompute(datetime.now(timezone.utc))
         self.async_write_ha_state()
 
-    def departures(self, now: datetime, **kw) -> list[Departure]:
-        data = self.coordinator.data
-        return self.profile.apply(data.departures, now, **kw) if data else []
-
     def _recompute(self, now: datetime) -> bool:
         """Update _attr_* from the data; return True if the state changed."""
         fingerprint = self._compute(now)
@@ -69,3 +50,30 @@ class VrrEntity(CoordinatorEntity[StopCoordinator]):
 
     def _compute(self, now: datetime) -> Any:  # pragma: no cover - abstract
         raise NotImplementedError
+
+
+class VrrEntity(TickMixin, CoordinatorEntity[StopCoordinator]):
+    _attr_has_entity_name = True
+    _attr_attribution = ATTRIBUTION
+
+    def __init__(self, coordinator: StopCoordinator, profile: Profile, entry, key: str) -> None:
+        super().__init__(coordinator)
+        self.profile = profile
+        self._attr_translation_key = key
+        self._attr_unique_id = f"{entry.entry_id}_{key}"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry.entry_id)},
+            name=entry.title,
+            manufacturer="VRR (inoffiziell / unofficial)",
+            model=entry.data[CONF_STOP_ID],
+            entry_type=DeviceEntryType.SERVICE,
+            configuration_url="https://haltestellenmonitor.vrr.de/",
+        )
+
+    @property
+    def available(self) -> bool:
+        return self.coordinator.data is not None and self.coordinator.fresh
+
+    def departures(self, now: datetime, **kw) -> list[Departure]:
+        data = self.coordinator.data
+        return self.profile.apply(data.departures, now, **kw) if data else []

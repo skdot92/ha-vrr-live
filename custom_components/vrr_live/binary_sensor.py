@@ -10,6 +10,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import VrrConfigEntry
+from .commute import is_commute
+from .commute_entities import binary_sensors as commute_binary_sensors
 from .entity import VrrEntity
 
 PARALLEL_UPDATES = 0
@@ -20,6 +22,9 @@ async def async_setup_entry(
     entry: VrrConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
+    if is_commute(entry):
+        async_add_entities(commute_binary_sensors(entry))
+        return
     data = entry.runtime_data
     async_add_entities([ProblemSensor(data.coordinator, data.profile, entry, "problem")])
 

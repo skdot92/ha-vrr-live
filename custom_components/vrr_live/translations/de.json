@@ -3,12 +3,9 @@
     "step": {
       "user": {
         "title": "VRR Live",
-        "description": "Suche eine Haltestelle im VRR (z. B. „Essen Hbf“).",
-        "data": {
-          "query": "Haltestelle"
-        },
-        "data_description": {
-          "query": "Name der Haltestelle, optional mit Ort."
+        "menu_options": {
+          "stop_search": "Haltestelle (Abfahrten)",
+          "commute_origin": "Pendelstrecke"
         }
       },
       "stop": {
@@ -28,11 +25,68 @@
           "directions": "Nur Abfahrten von diesen Haltestellenseiten. Leer = alle.",
           "name": "Standard: Haltestelle plus Richtung."
         }
+      },
+      "stop_search": {
+        "title": "VRR Live",
+        "description": "Suche eine Haltestelle im VRR (z. B. „Essen Hbf“).",
+        "data": {
+          "query": "Haltestelle"
+        },
+        "data_description": {
+          "query": "Name der Haltestelle, optional mit Ort."
+        }
+      },
+      "commute_origin": {
+        "title": "Pendelstrecke: Start",
+        "description": "Wo beginnt deine Strecke? Gib eine Haltestelle, Adresse oder einen Ort ein.",
+        "data": {
+          "query": "Suche"
+        },
+        "data_description": {
+          "query": "Name, Adresse oder Ort, optional mit Ortsangabe."
+        }
+      },
+      "commute_destination": {
+        "title": "Pendelstrecke: Ziel",
+        "description": "Wo endet sie? Gib eine Haltestelle, Adresse oder einen Ort ein.",
+        "data": {
+          "query": "Suche"
+        },
+        "data_description": {
+          "query": "Name, Adresse oder Ort, optional mit Ortsangabe."
+        }
+      },
+      "commute_origin_pick": {
+        "title": "Start wählen",
+        "data": {
+          "location": "Ort"
+        }
+      },
+      "commute_destination_pick": {
+        "title": "Ziel wählen",
+        "data": {
+          "location": "Ort"
+        }
+      },
+      "commute_name": {
+        "title": "Name",
+        "description": "Pendelstrecke von **{origin}** nach **{destination}**.",
+        "data": {
+          "name": "Name (optional)"
+        },
+        "data_description": {
+          "name": "Standard: Start → Ziel."
+        }
       }
     },
     "error": {
       "cannot_connect": "efa.vrr.de ist nicht erreichbar.",
-      "no_stops": "Keine Haltestelle gefunden."
+      "no_stops": "Keine Haltestelle gefunden.",
+      "no_locations": "Kein passender Ort gefunden.",
+      "same_location": "Start und Ziel müssen verschieden sein."
+    },
+    "abort": {
+      "already_configured": "Diese Pendelstrecke ist bereits eingerichtet."
     }
   },
   "options": {
@@ -63,7 +117,36 @@
           "delay_threshold": "Der Störungs-Sensor schaltet ab dieser Verspätung oder bei einem Ausfall ein.",
           "scan_interval": "Sekunden zwischen Abfragen (min. 60). Alle Einträge derselben Haltestelle teilen sich eine Abfrage."
         }
+      },
+      "commute": {
+        "title": "Pendelstrecke",
+        "data": {
+          "access_time": "Weg zum Start",
+          "connections": "Verbindungen",
+          "lead_time": "Vorlaufzeit",
+          "delay_threshold": "Verspätungsschwelle",
+          "scan_interval": "Aktualisierungsintervall",
+          "window_days": "Aktive Wochentage",
+          "window_start": "Aktiv ab",
+          "window_end": "Aktiv bis",
+          "idle_interval": "Intervall außerhalb des Zeitfensters"
+        },
+        "data_description": {
+          "access_time": "Minuten, die du bis zum Start brauchst (0–60). Verbindungen werden entsprechend später geplant.",
+          "connections": "Wie viele Verbindungen behalten werden (1–6).",
+          "lead_time": "Minuten vor der Abfahrt, ab denen „Jetzt los“ aktiv wird (1–30).",
+          "delay_threshold": "Der Störungssensor schaltet sich bei dieser Verspätung oder bei Ausfall ein (1–60 min).",
+          "scan_interval": "Sekunden zwischen Abfragen (60–3600). Ohne Zeitfenster mindestens 600 s.",
+          "window_days": "Wochentage, an denen die Strecke aktiv ist. Leer = immer (zusammen mit den Zeiten).",
+          "window_start": "Beginn des täglichen Zeitfensters. Wochentage, Start und Ende nur zusammen setzen oder alle leer lassen.",
+          "window_end": "Ende des täglichen Zeitfensters.",
+          "idle_interval": "Sekunden zwischen Abfragen außerhalb des Zeitfensters. 0 = keine Updates, sonst mindestens 300."
+        }
       }
+    },
+    "error": {
+      "incomplete_window": "Wochentage, Start und Ende nur zusammen setzen – oder alle drei leer lassen.",
+      "idle_too_short": "0 (aus) oder mindestens 300 Sekunden eintragen."
     }
   },
   "selector": {
@@ -82,6 +165,17 @@
         "ferry": "Fähre",
         "other": "Sonstige"
       }
+    },
+    "weekdays": {
+      "options": {
+        "0": "Montag",
+        "1": "Dienstag",
+        "2": "Mittwoch",
+        "3": "Donnerstag",
+        "4": "Freitag",
+        "5": "Samstag",
+        "6": "Sonntag"
+      }
     }
   },
   "entity": {
@@ -91,10 +185,25 @@
       },
       "next_departure": {
         "name": "Nächste Abfahrt"
+      },
+      "leave_at": {
+        "name": "Losgehen um"
+      },
+      "arrival": {
+        "name": "Ankunft"
+      },
+      "duration": {
+        "name": "Fahrtdauer"
       }
     },
     "binary_sensor": {
       "problem": {
+        "name": "Störung"
+      },
+      "leave_now": {
+        "name": "Jetzt los"
+      },
+      "disruption": {
         "name": "Störung"
       }
     }
