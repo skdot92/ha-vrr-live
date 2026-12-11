@@ -120,7 +120,6 @@ class Departure:
     platform_changed: bool = False
     delay_reason: str | None = None
     infos: list[str] = field(default_factory=list)
-    route: str | None = None
 
     @property
     def time(self) -> datetime:
@@ -161,7 +160,6 @@ class Direction:
     platform: str | None
     destinations: list[str]
     lines: list[str]
-    products: list[str]
 
     @property
     def label(self) -> str:
@@ -224,15 +222,19 @@ class VrrClient:
             raise VrrApiError(f"{endpoint}: unexpected response")
         return data
 
-    async def search_stops(self, query: str) -> list[Stop]:
+    async def _stopfinder(self, query: str) -> list[dict[str, Any]]:
+        """Stopfinder matches with an id, best match first."""
         data = await self._get(
             "XML_STOPFINDER_REQUEST",
             {"type_sf": "any", "name_sf": query, "locationServerActive": 1},
         )
-        locations = [l for l in _l(data.get("locations")) if isinstance(l, dict)]
+        locations = [l for l in _l(data.get("locations")) if isinstance(l, dict) and l.get("id")]
+        return sorted(locations, key=lambda l: -(l.get("matchQuality") or 0))
+
+    async def search_stops(self, query: str) -> list[Stop]:
         stops: list[Stop] = []
-        for loc in sorted(locations, key=lambda l: -(l.get("matchQuality") or 0)):
-            if loc.get("type") != "stop" or not loc.get("id"):
+        for loc in await self._stopfinder(query):
+            if loc.get("type") != "stop":
                 continue
             products = sorted(
                 {PRODUCT_CLASSES.get(c, "other") for c in _l(loc.get("productClasses"))},
@@ -293,13 +295,8 @@ class VrrClient:
         return stop_name, departures
 
     async def search_locations(self, query: str, limit: int = 10) -> list[Location]:
-        data = await self._get(
-            "XML_STOPFINDER_REQUEST",
-            {"type_sf": "any", "name_sf": query, "locationServerActive": 1},
-        )
-        locations = [l for l in _l(data.get("locations")) if isinstance(l, dict) and l.get("id")]
         result = []
-        for loc in sorted(locations, key=lambda l: -(l.get("matchQuality") or 0)):
+        for loc in await self._stopfinder(query):
             kind = LOCATION_TYPES.get(loc.get("type", ""))
             if kind is None:
                 continue
@@ -314,7 +311,6 @@ class VrrClient:
             if len(result) >= limit:
                 break
         return result
-
 
     async def plan_trip(
         self,
@@ -379,13 +375,12 @@ def directions_from(departures: list[Departure]) -> list[Direction]:
     result = []
     for key, deps in groups.items():
         dests = [d for d, _ in Counter(d.destination for d in deps).most_common()]
-        lines = sorted({d.line for d in deps}, key=_line_sort)
-        products = sorted({d.product for d in deps}, key=PRODUCTS.index)
-        result.append(Direction(key, deps[0].platform, dests, lines, products))
-    return sorted(result, key=lambda d: _line_sort(d.platform or "zzz"))
+        lines = sorted({d.line for d in deps}, key=line_sort_key)
+        result.append(Direction(key, deps[0].platform, dests, lines))
+    return sorted(result, key=lambda d: line_sort_key(d.platform or "zzz"))
 
 
-def _line_sort(value: str) -> tuple:
+def line_sort_key(value: str) -> tuple:
     m = re.match(r"(\D*)(\d*)(.*)", value)
     prefix, num, rest = m.groups() if m else (value, "", "")
     return (prefix, int(num) if num else 0, rest)
@@ -414,13 +409,44 @@ def _info_text(link: dict[str, Any]) -> str | None:
     return title or subtitle or None
 
 
+def _delay(planned: datetime | None, estimated: datetime | None) -> int | None:
+    """Delay in minutes; None without both times."""
+    if planned and estimated:
+        return round((estimated - planned).total_seconds() / 60)
+    return None
+
+
+def _line_name(trans: dict[str, Any]) -> str | None:
+    line = trans.get("disassembledName")
+    if not line:
+        # Long-distance trains: "ICE 547" from trainType + trainNumber.
+        props = _d(trans.get("properties"))
+        train_type = props.get("trainType")
+        number = props.get("trainNumber") or trans.get("number")
+        if train_type and number:
+            line = f"{train_type} {number}"
+        else:
+            line = trans.get("number") or trans.get("name")
+    return str(line) if line else None
+
+
+def _infos(obj: dict[str, Any]) -> list[str]:
+    """Distinct info texts of a stop event or leg."""
+    infos: list[str] = []
+    for info in _l(obj.get("infos")):
+        for link in _l(_d(info).get("infoLinks")):
+            text = _info_text(_d(link))
+            if text and text not in infos:
+                infos.append(text)
+    return infos
+
+
 def parse_stop_event(event: Any) -> Departure | None:
     """Turn one EFA stop event into a Departure; None if it has no usable time."""
     if not isinstance(event, dict):
         return None
     trans = _d(event.get("transportation"))
     product = _d(trans.get("product"))
-    trans_props = _d(trans.get("properties"))
     location = _d(event.get("location"))
     loc_props = _d(location.get("properties"))
     event_props = _d(event.get("properties"))
@@ -433,25 +459,6 @@ def parse_stop_event(event: Any) -> Departure | None:
         if estimated is None:
             return None
         planned = estimated
-    delay = round((estimated - planned).total_seconds() / 60) if estimated else None
-
-    line = trans.get("disassembledName")
-    if not line:
-        # Long-distance trains: "ICE 547" from trainType + trainNumber.
-        train_type = trans_props.get("trainType")
-        number = trans_props.get("trainNumber") or trans.get("number")
-        if train_type and number:
-            line = f"{train_type} {number}"
-        else:
-            line = trans.get("number") or trans.get("name") or "?"
-    line = str(line)
-
-    infos: list[str] = []
-    for info in _l(event.get("infos")):
-        for link in _l(_d(info).get("infoLinks")):
-            text = _info_text(_d(link))
-            if text and text not in infos:
-                infos.append(text)
 
     delay_reason = None
     for hint in _l(event.get("hints")):
@@ -472,7 +479,7 @@ def parse_stop_event(event: Any) -> Departure | None:
     platform_id = location.get("id") if location.get("type") == "platform" else None
 
     return Departure(
-        line=line,
+        line=_line_name(trans) or "?",
         destination=_d(trans.get("destination")).get("name") or "",
         product=_product_key(product, trans),
         product_name=product.get("name") or "",
@@ -480,14 +487,13 @@ def parse_stop_event(event: Any) -> Departure | None:
         platform_id=platform_id,
         planned=planned,
         estimated=estimated,
-        delay=delay,
+        delay=_delay(planned, estimated),
         cancelled=cancelled,
         realtime=bool(event.get("isRealtimeControlled")) and estimated is not None,
         planned_platform=str(planned_platform) if planned_platform else None,
         platform_changed=platform_changed,
         delay_reason=delay_reason,
-        infos=infos,
-        route=trans.get("description"),
+        infos=_infos(event),
     )
 
 
@@ -553,12 +559,6 @@ class Leg:
     def arrival(self) -> datetime | None:
         return self.arrival_estimated or self.arrival_planned
 
-    @staticmethod
-    def _delay(planned: datetime | None, estimated: datetime | None) -> int | None:
-        if planned and estimated:
-            return round((estimated - planned).total_seconds() / 60)
-        return None
-
     def as_dict(self) -> dict[str, Any]:
         iso = lambda dt: dt.isoformat() if dt else None  # noqa: E731
         return {
@@ -569,12 +569,12 @@ class Leg:
             "origin_platform": self.origin_platform,
             "departure": iso(self.departure),
             "departure_planned": iso(self.departure_planned),
-            "departure_delay": self._delay(self.departure_planned, self.departure_estimated),
+            "departure_delay": _delay(self.departure_planned, self.departure_estimated),
             "destination": self.destination,
             "destination_platform": self.destination_platform,
             "arrival": iso(self.arrival),
             "arrival_planned": iso(self.arrival_planned),
-            "arrival_delay": self._delay(self.arrival_planned, self.arrival_estimated),
+            "arrival_delay": _delay(self.arrival_planned, self.arrival_estimated),
             "duration": self.duration,
             "cancelled": self.cancelled,
             "realtime": self.realtime,
@@ -611,7 +611,7 @@ class Journey:
             "duration": round((arr - dep).total_seconds() / 60) if dep and arr else None,
             "interchanges": self.interchanges,
             "cancelled": any(l.cancelled for l in rides),
-            "max_delay": max((l._delay(l.arrival_planned, l.arrival_estimated) or 0 for l in rides), default=0),
+            "max_delay": max((_delay(l.arrival_planned, l.arrival_estimated) or 0 for l in rides), default=0),
             "tight_transfers": tight,
             "legs": [l.as_dict() for l in self.legs],
         }
@@ -648,26 +648,10 @@ def parse_leg(leg: Any) -> Leg | None:
         status & {"TRIP_CANCELLED", "DEPARTURE_CANCELLED"}
     )
 
-    line = None
-    if not walk:
-        line = trans.get("disassembledName")
-        if not line:
-            props = _d(trans.get("properties"))
-            if props.get("trainType") and props.get("trainNumber"):
-                line = f"{props['trainType']} {props['trainNumber']}"
-            else:
-                line = trans.get("number") or trans.get("name")
-
-    infos: list[str] = []
-    for info in _l(leg.get("infos")):
-        for link in _l(_d(info).get("infoLinks")):
-            text = _info_text(_d(link))
-            if text and text not in infos:
-                infos.append(text)
 
     return Leg(
         mode="walk" if walk else _product_key(product, trans),
-        line=str(line) if line else None,
+        line=None if walk else _line_name(trans),
         direction=None if walk else (_d(trans.get("destination")).get("name") or None),
         origin=_point_name(origin),
         origin_platform=None if walk else _platform(origin),
@@ -680,7 +664,7 @@ def parse_leg(leg: Any) -> Leg | None:
         duration=round((leg.get("duration") or 0) / 60),
         cancelled=cancelled,
         realtime=bool(leg.get("isRealtimeControlled")),
-        infos=infos,
+        infos=_infos(leg),
     )
 
 
