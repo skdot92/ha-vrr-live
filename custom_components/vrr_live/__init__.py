@@ -57,7 +57,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: VrrConfigEntry) -> bool:
     if not coordinator.covers(profile):
         await coordinator.async_refresh()
     if coordinator.data is None:
-        await async_release_stop_coordinator(hass, entry, coordinator)
+        await async_release_stop_coordinator(hass, entry.entry_id, coordinator)
         raise ConfigEntryNotReady(str(coordinator.last_exception))
 
     entry.runtime_data = VrrEntryData(coordinator, profile)
@@ -68,7 +68,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: VrrConfigEntry) -> bool:
 async def async_unload_entry(hass: HomeAssistant, entry: VrrConfigEntry) -> bool:
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
-        await async_release_stop_coordinator(hass, entry, entry.runtime_data.coordinator)
+        await async_release_stop_coordinator(hass, entry.entry_id, entry.runtime_data.coordinator)
     return unloaded
 
 

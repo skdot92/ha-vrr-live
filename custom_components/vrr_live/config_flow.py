@@ -13,7 +13,6 @@ from homeassistant.config_entries import (
     OptionsFlowWithReload,
 )
 from homeassistant.core import callback
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     BooleanSelector,
     NumberSelector,
@@ -26,7 +25,7 @@ from homeassistant.helpers.selector import (
     TextSelector,
 )
 
-from .api import PRODUCTS, Direction, Stop, VrrApiError, VrrClient, directions_from, _line_sort
+from .api import PRODUCTS, Direction, Stop, VrrApiError, VrrClient, directions_from, line_sort_key
 from .const import (
     CONF_DELAY_THRESHOLD,
     CONF_DESTINATIONS,
@@ -47,6 +46,7 @@ from .const import (
     DOMAIN,
     MIN_SCAN_INTERVAL,
 )
+from .coordinator import get_client
 
 CONF_QUERY = "query"
 CONF_NAME = "name"
@@ -56,7 +56,7 @@ DISCOVERY_LIMIT = 150
 async def _discover(client: VrrClient, stop_id: str) -> tuple[list[Direction], list[str]]:
     """Directions (stop sides) and lines currently served at a stop."""
     _, departures = await client.get_departures(stop_id, DISCOVERY_LIMIT)
-    lines = sorted({d.line for d in departures}, key=_line_sort)
+    lines = sorted({d.line for d in departures}, key=line_sort_key)
     return directions_from(departures), lines
 
 
@@ -108,7 +108,7 @@ class VrrLiveConfigFlow(ConfigFlow, domain=DOMAIN):
         self._directions: list[Direction] = []
 
     def _client(self) -> VrrClient:
-        return VrrClient(async_get_clientsession(self.hass))
+        return get_client(self.hass)
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
@@ -205,7 +205,7 @@ class VrrLiveOptionsFlow(OptionsFlowWithReload):
             return self.async_create_entry(data=user_input)
 
         opts = dict(self.config_entry.options)
-        client = VrrClient(async_get_clientsession(self.hass))
+        client = get_client(self.hass)
         try:
             directions, lines = await _discover(client, self.config_entry.data[CONF_STOP_ID])
         except VrrApiError:
