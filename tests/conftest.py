@@ -113,9 +113,7 @@ async def real_session():
     session = aiohttp.ClientSession(
         connector=aiohttp.TCPConnector(resolver=aiohttp.ThreadedResolver())
     )
-    with (
-        patch("custom_components.vrr_live.coordinator.async_get_clientsession", return_value=session),
-        patch("custom_components.vrr_live.config_flow.async_get_clientsession", return_value=session),
-    ):
+    # Every VrrClient in the integration is built by coordinator.get_client.
+    with patch("custom_components.vrr_live.coordinator.async_get_clientsession", return_value=session):
         yield session
     await session.close()

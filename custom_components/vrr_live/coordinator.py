@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
 import logging
 import random
 from typing import Any
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -34,7 +33,6 @@ from .const import (
     CONF_PLATFORMS,
     CONF_PRODUCTS,
     CONF_SCAN_INTERVAL,
-    CONF_STOP_ID,
     DEFAULT_DELAY_THRESHOLD,
     DEFAULT_NUMBER,
     DEFAULT_OFFSET,
@@ -192,9 +190,8 @@ class StopCoordinator(DataUpdateCoordinator[StopData]):
             update_interval=timedelta(seconds=DEFAULT_SCAN_INTERVAL),
         )
         self.stop_id = stop_id
-        self.client = VrrClient(async_get_clientsession(hass))
+        self.client = get_client(hass)
         self.profiles: dict[str, Profile] = {}
-        self.last_success: datetime | None = None
         self._failures = 0
         self._fetched_limit = 0
         self._fetched_mots: set[int] | None = set()
@@ -246,33 +243,34 @@ class StopCoordinator(DataUpdateCoordinator[StopData]):
             stop_name, departures = await self.client.get_departures(
                 self.stop_id, limit, mots
             )
-        except StopNotFound as err:
-            self._failures += 1
-            self._set_interval()
-            raise UpdateFailed(
-                f"Stop {self.stop_id} is unknown to the VRR - remove and re-add it"
-            ) from err
         except VrrApiError as err:
             self._failures += 1
             self._set_interval()
+            if isinstance(err, StopNotFound):
+                raise UpdateFailed(
+                    f"Stop {self.stop_id} is unknown to the VRR - remove and re-add it"
+                ) from err
             raise UpdateFailed(str(err)) from err
 
         self._failures = 0
         self._set_interval()
         self._fetched_limit, self._fetched_mots = limit, mots
         now = datetime.now(timezone.utc)
-        self.last_success = now
         return StopData(stop_name, departures, directions_from(departures), now)
 
     @property
     def fresh(self) -> bool:
         """Last good data is recent enough to keep showing it."""
-        if self.last_success is None:
+        if self.data is None:
             return False
         if self.last_update_success:
             return True
-        age = (datetime.now(timezone.utc) - self.last_success).total_seconds()
+        age = (datetime.now(timezone.utc) - self.data.fetched_at).total_seconds()
         return age < STALE_AFTER_SECONDS
+
+
+def get_client(hass: HomeAssistant, tz: tzinfo | None = None) -> VrrClient:
+    return VrrClient(async_get_clientsession(hass), tz=tz)
 
 
 def get_stop_coordinator(hass: HomeAssistant, stop_id: str) -> StopCoordinator:
@@ -283,9 +281,9 @@ def get_stop_coordinator(hass: HomeAssistant, stop_id: str) -> StopCoordinator:
 
 
 async def async_release_stop_coordinator(
-    hass: HomeAssistant, entry: ConfigEntry, coordinator: StopCoordinator
+    hass: HomeAssistant, entry_id: str, coordinator: StopCoordinator
 ) -> None:
-    coordinator.remove_profile(entry.entry_id)
+    coordinator.remove_profile(entry_id)
     if not coordinator.profiles:
         await coordinator.async_shutdown()
-        hass.data.get(DOMAIN, {}).pop(entry.data[CONF_STOP_ID], None)
+        hass.data.get(DOMAIN, {}).pop(coordinator.stop_id, None)

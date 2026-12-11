@@ -17,15 +17,15 @@ const PRODUCT_STYLE = {
 };
 const ROAD = new Set(["bus", "ondemand", "sev"]);
 
+// Strings all three cards share; each card adds its own on top.
+const COMMON = {
+  de: { min: "Min.", platform: "Gl.", stop: "Steig", changed: "statt", stale: "Stand", source: "Quelle", unavailable: "Nicht verfügbar" },
+  en: { min: "min", platform: "Pl.", stop: "Bay", changed: "instead of", stale: "As of", source: "Source", unavailable: "Unavailable" },
+};
+
 const T = {
-  de: {
-    now: "jetzt", min: "Min.", cancelled: "Fällt aus", platform: "Gl.", stop: "Steig", direction: "Richtung",
-    none: "Keine Abfahrten", unavailable: "Nicht verfügbar", changed: "statt", stale: "Stand", source: "Quelle",
-  },
-  en: {
-    now: "now", min: "min", cancelled: "Cancelled", platform: "Pl.", stop: "Bay", direction: "towards",
-    none: "No departures", unavailable: "Unavailable", changed: "instead of", stale: "As of", source: "Source",
-  },
+  de: { ...COMMON.de, now: "jetzt", cancelled: "Fällt aus", direction: "Richtung", none: "Keine Abfahrten" },
+  en: { ...COMMON.en, now: "now", cancelled: "Cancelled", direction: "towards", none: "No departures" },
 };
 
 // Source attribution as requested by the VRR: their logo and a link to vrr.de.
@@ -40,6 +40,45 @@ const cleanPlatform = (p) =>
   String(p ?? "")
     .replace(/^(Gleis|Bussteig|Bstg\.?|Steig|Bahnsteig)\s*/i, "")
     .replace(/^0+(?=\d)/, "");
+
+const langOf = (hass) => (hass?.locale?.language || hass?.language || "en").slice(0, 2);
+
+// HH:MM in the user's chosen time zone (browser or server).
+const clock = (hass, value) => {
+  const dt = new Date(value);
+  if (!Number.isFinite(dt.getTime())) return "";
+  const opts = { hour: "2-digit", minute: "2-digit" };
+  if (hass?.locale?.time_zone === "server" && hass?.config?.time_zone) opts.timeZone = hass.config.time_zone;
+  try {
+    return dt.toLocaleTimeString(hass?.locale?.language || undefined, opts);
+  } catch (e) {
+    return dt.toISOString().slice(11, 16);
+  }
+};
+
+const badge = (product, line, cls = "") => {
+  const s = PRODUCT_STYLE[product] || PRODUCT_STYLE.other;
+  return `<span class="badge ${s.shape}${cls ? ` ${cls}` : ""}" style="background:${s.bg};color:${s.fg};${
+    s.border ? `box-shadow: inset 0 0 0 2px ${s.border};` : ""
+  }">${esc(line ?? "?")}</span>`;
+};
+
+// "Gl. 3" / "Steig 2" for numbers, the name as is otherwise ("Bstg. A" was already stripped).
+const platformText = (t, product, plat) => (/^\d/.test(plat) ? `${t(ROAD.has(product) ? "stop" : "platform")} ${plat}` : plat);
+
+const staleNote = (hass, t, fetchedAt, now) => {
+  const fetched = Date.parse(fetchedAt);
+  if (!Number.isFinite(fetched) || now - fetched <= 3 * 60000) return "";
+  return `<div class="stale"><ha-icon icon="mdi:cloud-alert"></ha-icon>${t("stale")} ${clock(hass, fetchedAt)}</div>`;
+};
+
+// Local wall time with the browser's UTC offset, so HA does not have to guess the zone.
+const isoLocal = (d) => {
+  const pad = (n) => String(Math.abs(n)).padStart(2, "0");
+  const off = -d.getTimezoneOffset();
+  const sign = off >= 0 ? "+" : "-";
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:00${sign}${pad(Math.trunc(off / 60))}:${pad(off % 60)}`;
+};
 
 class VrrLiveCard extends HTMLElement {
   static getStubConfig(hass) {
@@ -87,6 +126,14 @@ class VrrLiveCard extends HTMLElement {
   }
 
   set hass(hass) {
+    // HA sets hass on every state change in the instance; only our entity matters.
+    // The timer keeps the countdown going in between.
+    const st = hass.states[this._config?.entity];
+    if (this._hass && st === this._seenState && hass.locale === this._hass.locale) {
+      this._hass = hass;
+      return;
+    }
+    this._seenState = st;
     this._hass = hass;
     this._render();
   }
@@ -109,26 +156,12 @@ class VrrLiveCard extends HTMLElement {
     return { columns: 12, min_columns: 6, rows: "auto" };
   }
 
-  _lang() {
-    return (this._hass?.locale?.language || this._hass?.language || "en").slice(0, 2);
-  }
-
   _t(key) {
-    return (T[this._lang()] || T.en)[key];
+    return (T[langOf(this._hass)] || T.en)[key];
   }
 
   _clock(value) {
-    const dt = new Date(value);
-    if (!Number.isFinite(dt.getTime())) return "";
-    const opts = { hour: "2-digit", minute: "2-digit" };
-    if (this._hass?.locale?.time_zone === "server" && this._hass?.config?.time_zone) {
-      opts.timeZone = this._hass.config.time_zone;
-    }
-    try {
-      return dt.toLocaleTimeString(this._hass?.locale?.language || undefined, opts);
-    } catch (e) {
-      return dt.toISOString().slice(11, 16);
-    }
+    return clock(this._hass, value);
   }
 
   _render() {
@@ -162,11 +195,7 @@ class VrrLiveCard extends HTMLElement {
         .filter((d) => Number.isFinite(d.mins) && d.mins >= Math.max(offset, 0));
       if (cfg.max_entries) deps = deps.slice(0, cfg.max_entries);
       body = deps.length ? this._rows(deps, a.directions || []) : `<div class="empty">${this._t("none")}</div>`;
-
-      const fetched = Date.parse(a.fetched_at);
-      if (Number.isFinite(fetched) && now - fetched > 3 * 60000) {
-        sub += `<div class="stale"><ha-icon icon="mdi:cloud-alert"></ha-icon>${this._t("stale")} ${this._clock(a.fetched_at)}</div>`;
-      }
+      sub += staleNote(this._hass, (k) => this._t(k), a.fetched_at, now);
     }
 
     const header = cfg.hide_header
@@ -202,11 +231,6 @@ class VrrLiveCard extends HTMLElement {
 
   _row(d, grouped = false) {
     const cfg = this._config;
-    const s = PRODUCT_STYLE[d.product] || PRODUCT_STYLE.other;
-    const badge = `<span class="badge ${s.shape}" style="background:${s.bg};color:${s.fg};${
-      s.border ? `box-shadow: inset 0 0 0 2px ${s.border};` : ""
-    }">${esc(d.line)}</span>`;
-
     let when;
     if (d.cancelled) when = `<span class="cancelled-label">${this._t("cancelled")}</span>`;
     else if (cfg.show_clock_time) when = this._clock(d.time);
@@ -225,13 +249,13 @@ class VrrLiveCard extends HTMLElement {
     const label = this._t(ROAD.has(d.product) ? "stop" : "platform");
     let platform = "";
     if (cfg.show_platform && plat && (!grouped || d.platform_changed)) {
-      const text = /^\d/.test(plat) ? `${label} ${plat}` : plat;
+      const text = platformText((k) => this._t(k), d.product, plat);
       platform = `<span class="platform ${d.platform_changed ? "changed" : ""}">${esc(text)}</span>`;
     }
 
     const notes = [];
     if (d.platform_changed && d.planned_platform) {
-      notes.push(`${label} ${cleanPlatform(d.platform)} ${this._t("changed")} ${cleanPlatform(d.planned_platform)}`);
+      notes.push(`${label} ${plat} ${this._t("changed")} ${cleanPlatform(d.planned_platform)}`);
     }
     if (cfg.show_infos) {
       if (d.delay_reason) notes.push(d.delay_reason);
@@ -244,7 +268,7 @@ class VrrLiveCard extends HTMLElement {
 
     return `
       <div class="row ${d.cancelled ? "cancelled" : ""}">
-        <div class="line">${badge}</div>
+        <div class="line">${badge(d.product, d.line)}</div>
         <div class="main">
           <div class="dest"><span class="arrow">→</span> ${esc(d.destination)}</div>
           ${info}
@@ -300,29 +324,18 @@ const STYLE = `
 
 const TL = {
   de: {
+    ...COMMON.de,
     leave_in: (n) => `In ${n} Min. los`, leave_now: "Jetzt los!", at: "ab", walk: (n) => `${n} Min. Fußweg`,
-    then: "Danach", none: "Keine erreichbare Abfahrt", unavailable: "Nicht verfügbar", cancelled: "fällt aus",
-    platform: "Gl.", stop: "Steig", changed: "statt", stale: "Stand", source: "Quelle", min: "Min.",
+    then: "Danach", none: "Keine erreichbare Abfahrt", cancelled: "fällt aus",
   },
   en: {
+    ...COMMON.en,
     leave_in: (n) => `Leave in ${n} min`, leave_now: "Leave now!", at: "at", walk: (n) => `${n} min walk`,
-    then: "Then", none: "No reachable departure", unavailable: "Unavailable", cancelled: "cancelled",
-    platform: "Pl.", stop: "Bay", changed: "instead of", stale: "As of", source: "Source", min: "min",
+    then: "Then", none: "No reachable departure", cancelled: "cancelled",
   },
-};
-
-const lineBadge = (d, cls = "") => {
-  const s = PRODUCT_STYLE[d.product] || PRODUCT_STYLE.other;
-  return `<span class="badge ${s.shape} ${cls}" style="background:${s.bg};color:${s.fg};${
-    s.border ? `box-shadow: inset 0 0 0 2px ${s.border};` : ""
-  }">${esc(d.line)}</span>`;
 };
 
 class VrrLeaveCard extends VrrLiveCard {
-  static getStubConfig(hass) {
-    return VrrLiveCard.getStubConfig(hass);
-  }
-
   static getConfigForm() {
     return {
       schema: [
@@ -374,7 +387,7 @@ class VrrLeaveCard extends VrrLiveCard {
   }
 
   _t(key) {
-    return (TL[this._lang()] || TL.en)[key];
+    return (TL[langOf(this._hass)] || TL.en)[key];
   }
 
   _build() {
@@ -409,12 +422,11 @@ class VrrLeaveCard extends VrrLiveCard {
         const big = mins <= 0 ? this._t("leave_now") : this._t("leave_in")(mins);
 
         const plat = cleanPlatform(next.platform);
-        const platLabel = this._t(ROAD.has(next.product) ? "stop" : "platform");
         const bits = [`${this._t("at")} ${this._clock(next.time)}`];
-        if (next.delay > 0) bits.push(`<span class="late">+${next.delay}</span>`);
+        if (Number.isFinite(next.delay) && next.delay > 0) bits.push(`<span class="late">+${next.delay}</span>`);
         if (plat) {
           bits.push(
-            `<span class="${next.platform_changed ? "changed" : ""}">${esc(/^\d/.test(plat) ? `${platLabel} ${plat}` : plat)}${
+            `<span class="${next.platform_changed ? "changed" : ""}">${esc(platformText((k) => this._t(k), next.product, plat))}${
               next.platform_changed && next.planned_platform
                 ? ` ${this._t("changed")} ${esc(cleanPlatform(next.planned_platform))}`
                 : ""
@@ -438,7 +450,7 @@ class VrrLeaveCard extends VrrLiveCard {
           ? `<div class="then"><span class="then-label">${this._t("then")}</span>${later
               .map(
                 (d) =>
-                  `<span class="opt">${lineBadge(d, "small")}<span>${Math.floor(d.leave / 60)}<small> ${this._t("min")}</small></span></span>`
+                  `<span class="opt">${badge(d.product, d.line, "small")}<span>${Math.floor(d.leave / 60)}<small> ${this._t("min")}</small></span></span>`
               )
               .join("")}</div>`
           : "";
@@ -446,17 +458,13 @@ class VrrLeaveCard extends VrrLiveCard {
         body = `
           <div class="hero">
             <div class="big">${big}</div>
-            <div class="what">${lineBadge(next)}<span class="dest"><span class="arrow">→</span> ${esc(next.destination)}</span></div>
+            <div class="what">${badge(next.product, next.line)}<span class="dest"><span class="arrow">→</span> ${esc(next.destination)}</span></div>
             <div class="meta">${bits.join(" · ")}</div>
             ${warn}
           </div>
           ${thenRow}`;
       }
-
-      const fetched = Date.parse(a.fetched_at);
-      if (Number.isFinite(fetched) && now - fetched > 3 * 60000) {
-        stale = `<div class="stale"><ha-icon icon="mdi:cloud-alert"></ha-icon>${this._t("stale")} ${this._clock(a.fetched_at)}</div>`;
-      }
+      stale = staleNote(this._hass, (k) => this._t(k), a.fetched_at, now);
     }
 
     const header = cfg.hide_header
@@ -499,19 +507,21 @@ const LEAVE_STYLE = `
 
 const TT = {
   de: {
+    ...COMMON.de,
     title: "Fahrt planen", from: "ab", to: "Ziel: Adresse, Haltestelle oder Ort", now: "Jetzt", dep: "Abfahrt", arr: "Ankunft",
-    search: "Suchen", searching: "Suche Verbindungen …", none: "Keine Verbindung gefunden", min: "Min.",
+    search: "Suchen", searching: "Suche Verbindungen …", none: "Keine Verbindung gefunden",
     transfers: (n) => (n === 0 ? "direkt" : n === 1 ? "1 Umstieg" : `${n} Umstiege`),
-    walk: "Fußweg", platform: "Gl.", stop: "Steig", cancelled: "Fällt aus", tight: "knapper Umstieg",
-    towards: "Richtung", later: "Später", arrdelay: "Ankunft", noorigin: "Start fehlt: entity oder origin setzen", source: "Quelle",
+    walk: "Fußweg", cancelled: "Fällt aus", tight: "knapper Umstieg",
+    towards: "Richtung", later: "Später", arrdelay: "Ankunft", noorigin: "Start fehlt: entity oder origin setzen",
     types: { stop: "mdi:bus-stop", address: "mdi:home-outline", street: "mdi:road-variant", poi: "mdi:map-marker-star-outline", locality: "mdi:city-variant-outline" },
   },
   en: {
+    ...COMMON.en,
     title: "Plan a trip", from: "from", to: "To: address, stop or place", now: "Now", dep: "Depart", arr: "Arrive",
-    search: "Search", searching: "Searching connections …", none: "No connection found", min: "min",
+    search: "Search", searching: "Searching connections …", none: "No connection found",
     transfers: (n) => (n === 0 ? "direct" : n === 1 ? "1 change" : `${n} changes`),
-    walk: "Walk", platform: "Pl.", stop: "Bay", cancelled: "Cancelled", tight: "tight change",
-    towards: "towards", later: "Later", arrdelay: "Arrival", noorigin: "No start: set entity or origin", source: "Source",
+    walk: "Walk", cancelled: "Cancelled", tight: "tight change",
+    towards: "towards", later: "Later", arrdelay: "Arrival", noorigin: "No start: set entity or origin",
     types: { stop: "mdi:bus-stop", address: "mdi:home-outline", street: "mdi:road-variant", poi: "mdi:map-marker-star-outline", locality: "mdi:city-variant-outline" },
   },
 };
@@ -539,7 +549,7 @@ class VrrTripCard extends HTMLElement {
     if (!config || (!config.entity && !config.origin)) throw new Error("entity or origin is required");
     if (config.favorites && !Array.isArray(config.favorites)) throw new Error("favorites must be a list");
     this._config = { results: 4, favorites: [], ...config };
-    this._state = this._state || { dest: null, mode: "now", time: "", journeys: null, open: -1, busy: false, error: "", label: "" };
+    this._state = this._state || { dest: null, mode: "now", time: "", journeys: null, open: -1, busy: false, label: "" };
     this._built = false;
     this._build();
   }
@@ -551,6 +561,10 @@ class VrrTripCard extends HTMLElement {
     else this._renderHeader();
   }
 
+  disconnectedCallback() {
+    clearTimeout(this._debounce);
+  }
+
   getCardSize() {
     return 3 + (this._state?.journeys?.length || 0) * 2;
   }
@@ -560,8 +574,7 @@ class VrrTripCard extends HTMLElement {
   }
 
   _t(key) {
-    const lang = (this._hass?.locale?.language || this._hass?.language || "en").slice(0, 2);
-    return (TT[lang] || TT.en)[key];
+    return (TT[langOf(this._hass)] || TT.en)[key];
   }
 
   _origin() {
@@ -576,15 +589,7 @@ class VrrTripCard extends HTMLElement {
   }
 
   _clock(value) {
-    const dt = new Date(value);
-    if (!Number.isFinite(dt.getTime())) return "";
-    const opts = { hour: "2-digit", minute: "2-digit" };
-    if (this._hass?.locale?.time_zone === "server" && this._hass?.config?.time_zone) opts.timeZone = this._hass.config.time_zone;
-    try {
-      return dt.toLocaleTimeString(this._hass?.locale?.language || undefined, opts);
-    } catch (e) {
-      return dt.toISOString().slice(11, 16);
-    }
+    return clock(this._hass, value);
   }
 
   // -- static shell (built once, so typing is never interrupted) -------------
@@ -622,7 +627,11 @@ class VrrTripCard extends HTMLElement {
         ${footer(this._t("source"))}
       </ha-card>`;
     const $ = (s) => this.shadowRoot.querySelector(s);
-    this._el = { input: $(".dest"), suggest: $(".suggest"), mode: $(".mode"), time: $(".time"), status: $(".status"), results: $(".results") };
+    this._el = {
+      input: $(".dest"), suggest: $(".suggest"), mode: $(".mode"), time: $(".time"),
+      status: $(".status"), results: $(".results"), title: $(".title"), sub: $(".sub"),
+    };
+    this._header = null;
 
     this._el.input.value = this._state.label || "";
     this._el.mode.value = this._state.mode;
@@ -654,6 +663,7 @@ class VrrTripCard extends HTMLElement {
     $(".go").addEventListener("click", () => this._plan());
     this.shadowRoot.querySelectorAll(".fav").forEach((b) =>
       b.addEventListener("click", () => {
+        if (this._state.busy) return; // keep input and results in step
         const f = this._config.favorites[Number(b.dataset.i)];
         this._state.dest = { id: f.destination, name: f.name || f.destination };
         this._state.label = f.name || f.destination;
@@ -676,10 +686,13 @@ class VrrTripCard extends HTMLElement {
 
   _renderHeader() {
     if (!this._built) return;
-    const root = this.shadowRoot;
-    root.querySelector(".title").textContent = this._config.title || this._t("title");
     const name = this._originName();
-    root.querySelector(".sub").textContent = name ? `${this._t("from")} ${name}` : this._t("noorigin");
+    const title = this._config.title || this._t("title");
+    const sub = name ? `${this._t("from")} ${name}` : this._t("noorigin");
+    if (this._header === title + "\n" + sub) return;
+    this._header = title + "\n" + sub;
+    this._el.title.textContent = title;
+    this._el.sub.textContent = sub;
   }
 
   // -- backend calls ------------------------------------------------------------
@@ -716,6 +729,7 @@ class VrrTripCard extends HTMLElement {
     this._el.suggest.querySelectorAll(".opt").forEach((o) =>
       o.addEventListener("mousedown", (ev) => {
         ev.preventDefault();
+        if (this._state.busy) return;
         const l = locs[Number(o.dataset.i)];
         this._state.dest = { id: l.id, name: l.name };
         this._state.label = l.name;
@@ -737,18 +751,13 @@ class VrrTripCard extends HTMLElement {
     d.setHours(h, m, 0, 0);
     // A departure time that already passed today most likely means tomorrow.
     if (this._state.mode === "dep" && d.getTime() < Date.now() - 30 * 60000) d.setDate(d.getDate() + 1);
-    const pad = (n) => String(n).padStart(2, "0");
-    return {
-      time: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(h)}:${pad(m)}:00`,
-      arrive_by: this._state.mode === "arr",
-    };
+    return { time: isoLocal(d), arrive_by: this._state.mode === "arr" };
   }
 
   async _plan(extra = {}) {
     const destination = this._state.dest?.id || this._el.input.value.trim();
     if (!destination || this._state.busy) return;
     this._state.busy = true;
-    this._state.error = "";
     this._el.status.innerHTML = `<div class="busy"><ha-icon icon="mdi:timer-sand"></ha-icon>${this._t("searching")}</div>`;
     try {
       const res = await this._call("plan_trip", {
@@ -761,12 +770,10 @@ class VrrTripCard extends HTMLElement {
       const add = extra.time ? (this._state.journeys || []) : [];
       const seen = new Set(add.map((j) => j.departure + j.arrival));
       this._state.journeys = add.concat((res.journeys || []).filter((j) => !seen.has(j.departure + j.arrival)));
-      this._state.destName = res.destination?.name;
       if (!extra.time) this._state.open = -1;
       this._el.status.innerHTML = "";
     } catch (e) {
-      this._state.error = e?.message || String(e);
-      this._el.status.innerHTML = `<div class="err"><ha-icon icon="mdi:alert-circle-outline"></ha-icon>${esc(this._state.error)}</div>`;
+      this._el.status.innerHTML = `<div class="err"><ha-icon icon="mdi:alert-circle-outline"></ha-icon>${esc(e?.message || String(e))}</div>`;
     } finally {
       this._state.busy = false;
       this._renderResults();
@@ -776,31 +783,18 @@ class VrrTripCard extends HTMLElement {
   _later() {
     const last = (this._state.journeys || []).slice(-1)[0];
     if (!last?.departure) return;
-    const d = new Date(Date.parse(last.departure) + 60000);
-    const pad = (n) => String(n).padStart(2, "0");
-    this._plan({
-      time: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:00`,
-      arrive_by: false,
-    });
+    this._plan({ time: isoLocal(new Date(Date.parse(last.departure) + 60000)), arrive_by: false });
   }
 
   // -- results ----------------------------------------------------------------------
-  _badge(leg) {
-    const s = PRODUCT_STYLE[leg.mode] || PRODUCT_STYLE.other;
-    return `<span class="badge ${s.shape}" style="background:${s.bg};color:${s.fg};${
-      s.border ? `box-shadow: inset 0 0 0 2px ${s.border};` : ""
-    }">${esc(leg.line || "?")}</span>`;
-  }
-
   _delay(n) {
-    return Number.isFinite(n) && n !== 0 ? `<span class="delay ${n > 0 ? "late" : "early"}">${n > 0 ? "+" : ""}${n}</span>` : "";
+    return Number.isFinite(n) && n !== 0 ? `<span class="delay ${n > 0 ? "late" : "early"}">${n > 0 ? "+" : ""}${esc(n)}</span>` : "";
   }
 
   _plat(leg, which) {
     const p = cleanPlatform(which === "from" ? leg.origin_platform : leg.destination_platform);
     if (!p) return "";
-    const label = this._t(ROAD.has(leg.mode) ? "stop" : "platform");
-    return `<span class="plat">${esc(/^\d/.test(p) ? `${label} ${p}` : p)}</span>`;
+    return `<span class="plat">${esc(platformText((k) => this._t(k), leg.mode, p))}</span>`;
   }
 
   _renderResults() {
@@ -815,8 +809,8 @@ class VrrTripCard extends HTMLElement {
         const chips = j.legs
           .map((l) =>
             l.mode === "walk"
-              ? `<span class="walk"><ha-icon icon="mdi:walk"></ha-icon>${l.duration}</span>`
-              : this._badge(l)
+              ? `<span class="walk"><ha-icon icon="mdi:walk"></ha-icon>${esc(l.duration)}</span>`
+              : badge(l.mode, l.line || "?")
           )
           .join(`<span class="sep">›</span>`);
         const first = j.legs.find((l) => l.mode !== "walk") || j.legs[0];
@@ -824,14 +818,14 @@ class VrrTripCard extends HTMLElement {
         const warn = [
           j.cancelled ? `<span class="tag bad">${this._t("cancelled")}</span>` : "",
           j.tight_transfers?.length ? `<span class="tag warn">${this._t("tight")}</span>` : "",
-          j.max_delay > 0 ? `<span class="tag bad">${this._t("arrdelay")} +${j.max_delay}</span>` : "",
+          j.max_delay > 0 ? `<span class="tag bad">${this._t("arrdelay")} +${esc(j.max_delay)}</span>` : "",
         ].join("");
         const detail = this._state.open === i ? this._detail(j) : "";
         return `
           <div class="journey ${j.cancelled ? "is-cancelled" : ""} ${this._state.open === i ? "open" : ""}" data-i="${i}">
             <div class="jtop">
               <div class="jtime">${this._clock(j.departure)} – ${this._clock(j.arrival)}</div>
-              <div class="jmeta">${j.duration ?? "?"} ${this._t("min")} · ${this._t("transfers")(j.interchanges)}</div>
+              <div class="jmeta">${esc(j.duration ?? "?")} ${this._t("min")} · ${esc(this._t("transfers")(Number(j.interchanges) || 0))}</div>
             </div>
             <div class="jlegs">${chips}</div>
             <div class="jsub">
@@ -850,7 +844,7 @@ class VrrTripCard extends HTMLElement {
     return `<div class="detail">${j.legs
       .map((l) => {
         if (l.mode === "walk") {
-          return `<div class="leg walkleg"><div class="lt"></div><div class="lb"><ha-icon icon="mdi:walk"></ha-icon>${l.duration} ${this._t("min")} ${this._t("walk")}${
+          return `<div class="leg walkleg"><div class="lt"></div><div class="lb"><ha-icon icon="mdi:walk"></ha-icon>${esc(l.duration)} ${this._t("min")} ${this._t("walk")}${
             l.destination ? ` → ${esc(l.destination)}` : ""
           }</div></div>`;
         }
@@ -861,7 +855,7 @@ class VrrTripCard extends HTMLElement {
             <div class="lt">${this._clock(l.departure)} ${this._delay(l.departure_delay)}</div>
             <div class="lb"><b>${esc(l.origin)}</b> ${this._plat(l, "from")} ${tight ? `<span class="tag warn">${this._t("tight")}</span>` : ""}</div>
             <div class="lt"></div>
-            <div class="lb ride">${this._badge(l)} ${this._t("towards")} ${esc(l.direction || "")} · ${l.duration} ${this._t("min")}
+            <div class="lb ride">${badge(l.mode, l.line || "?")} ${this._t("towards")} ${esc(l.direction || "")} · ${esc(l.duration)} ${this._t("min")}
               ${l.cancelled ? `<span class="tag bad">${this._t("cancelled")}</span>` : ""}${notes}</div>
             <div class="lt">${this._clock(l.arrival)} ${this._delay(l.arrival_delay)}</div>
             <div class="lb"><b>${esc(l.destination)}</b> ${this._plat(l, "to")}</div>
