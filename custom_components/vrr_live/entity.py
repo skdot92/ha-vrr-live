@@ -38,7 +38,7 @@ class VrrEntity(CoordinatorEntity[StopCoordinator]):
 
     @property
     def available(self) -> bool:
-        return self.coordinator.data is not None and self.coordinator.fresh
+        return self.coordinator.fresh
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()

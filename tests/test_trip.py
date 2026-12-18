@@ -138,6 +138,21 @@ async def test_actions(hass: HomeAssistant, efa, at_fixture_time) -> None:
     assert trip["name_origin"] == GRUND and trip["calcNumberOfTrips"] == 3
 
 
+async def test_action_time_with_offset(hass: HomeAssistant, efa, at_fixture_time) -> None:
+    """The trip card sends local time with the browser's offset; HA's zone must not matter."""
+    await _setup(hass)
+    await hass.config.async_set_time_zone("America/New_York")
+    await hass.services.async_call(
+        DOMAIN,
+        "plan_trip",
+        {"origin": GRUND, "destination": _dest_id(), "time": "2026-12-01T08:30:00+01:00"},
+        blocking=True,
+        return_response=True,
+    )
+    trip = [p for e, p in efa.calls if e == "XML_TRIP_REQUEST2"][-1]
+    assert (trip["itdDate"], trip["itdTime"]) == ("20261201", "0830")
+
+
 async def test_action_errors(hass: HomeAssistant, efa, at_fixture_time) -> None:
     await _setup(hass)
     with pytest.raises(ServiceValidationError):

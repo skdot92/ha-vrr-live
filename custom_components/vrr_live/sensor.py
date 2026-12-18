@@ -45,7 +45,8 @@ async def async_setup_entry(
 
 
 def _next(deps: list[Departure]) -> Departure | None:
-    return next((d for d in deps if not d.cancelled), None)
+    """First entry of a list already filtered with include_cancelled=False."""
+    return deps[0] if deps else None
 
 
 class DeparturesSensor(VrrEntity, SensorEntity):
