@@ -15,12 +15,59 @@ from unittest.mock import patch
 import aiohttp
 import pytest
 import pytest_socket
+from homeassistant import config_entries
+from homeassistant.data_entry_flow import FlowResultType
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.vrr_live.const import DOMAIN
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def load(name: str) -> dict:
     return json.loads((FIXTURES / f"{name}.json").read_text())
+
+
+GRUND = "de:05914:2040"
+DEST = load("sf_ruettenscheider")["response"]["locations"][0]["id"]
+
+
+def commute_entry(destination: str = DEST, **options) -> MockConfigEntry:
+    return MockConfigEntry(
+        domain=DOMAIN,
+        title="Grundschötteler Str. → Rüttenscheider Str. 1",
+        version=1,
+        minor_version=2,
+        data={
+            "kind": "commute",
+            "origin_id": GRUND,
+            "origin_name": "Hagen, Grundschötteler Str.",
+            "origin_type": "stop",
+            "destination_id": destination,
+            "destination_name": "Essen, Rüttenscheider Str. 1",
+            "destination_type": "address",
+        },
+        options=options,
+        unique_id=f"commute:{GRUND}→{destination}",
+    )
+
+
+async def setup_entry(hass, entry) -> None:
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def start_flow(hass, choice: str) -> dict:
+    """Open the config flow and pick a menu entry."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.MENU
+    assert result["menu_options"] == ["stop_search", "commute_origin"]
+    return await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": choice}
+    )
 
 
 DM = {

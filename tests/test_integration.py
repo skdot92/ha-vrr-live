@@ -16,7 +16,7 @@ from homeassistant.helpers import entity_registry as er
 from custom_components.vrr_live.api import VrrApiError
 from custom_components.vrr_live.const import DOMAIN
 
-from .conftest import load
+from .conftest import load, start_flow
 
 HBF = "de:05113:9289"
 GRUND = "de:05914:2040"
@@ -43,9 +43,7 @@ async def _setup(hass, entry) -> None:
 
 
 async def test_flow_with_direction(hass: HomeAssistant, efa, at_fixture_time) -> None:
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
+    result = await start_flow(hass, "stop_search")
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"query": "Grundschötteler Str"}
     )
@@ -76,9 +74,7 @@ async def test_flow_with_direction(hass: HomeAssistant, efa, at_fixture_time) ->
 
 
 async def test_flow_errors(hass: HomeAssistant, efa) -> None:
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
+    result = await start_flow(hass, "stop_search")
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {"query": "nix"})
     assert result["errors"] == {"query": "no_stops"}
     efa.fail = VrrApiError("down")

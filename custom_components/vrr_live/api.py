@@ -19,7 +19,7 @@ import aiohttp
 
 _LOGGER = logging.getLogger(__name__)
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 # TODO: switch to the endpoint the VRR set up for this project once it is live.
 BASE_URL = "https://efa.vrr.de/standard"
 ATTRIBUTION = "Data: Verkehrsverbund Rhein-Ruhr (VRR), https://www.vrr.de/"

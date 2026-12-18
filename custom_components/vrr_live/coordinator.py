@@ -180,10 +180,52 @@ class StopData:
     fetched_at: datetime
 
 
-class StopCoordinator(DataUpdateCoordinator[StopData]):
+class PollingHealth:
+    """Shared backoff, jitter and staleness logic for polling coordinators.
+
+    Has no ``__init__``: mix it in before ``DataUpdateCoordinator`` and call
+    ``_init_health()`` before the update interval is first set.
+    """
+
+    last_success: datetime | None
+    _failures: int
+    _jitter: float
+
+    def _init_health(self) -> None:
+        self.last_success = None
+        self._failures = 0
+        # Spread the polls of many installations instead of all hitting :00.
+        self._jitter = random.uniform(0, 15)
+
+    def _record_success(self, now: datetime) -> None:
+        self._failures = 0
+        self.last_success = now
+
+    def _record_failure(self) -> None:
+        self._failures += 1
+
+    def _with_backoff(self, base: timedelta) -> timedelta:
+        delay = base + timedelta(seconds=self._jitter)
+        if self._failures:
+            delay = min(delay * (2 ** min(self._failures, 4)), MAX_BACKOFF)
+        return delay
+
+    @property
+    def fresh(self) -> bool:
+        """Last good data is recent enough to keep showing it."""
+        if self.last_success is None:
+            return False
+        if self.last_update_success:  # type: ignore[attr-defined]
+            return True
+        age = (datetime.now(timezone.utc) - self.last_success).total_seconds()
+        return age < STALE_AFTER_SECONDS
+
+
+class StopCoordinator(PollingHealth, DataUpdateCoordinator[StopData]):
     """Polls one stop once for all config entries that use it."""
 
     def __init__(self, hass: HomeAssistant, stop_id: str) -> None:
+        self._init_health()
         super().__init__(
             hass,
             _LOGGER,
@@ -194,12 +236,8 @@ class StopCoordinator(DataUpdateCoordinator[StopData]):
         self.stop_id = stop_id
         self.client = VrrClient(async_get_clientsession(hass))
         self.profiles: dict[str, Profile] = {}
-        self.last_success: datetime | None = None
-        self._failures = 0
         self._fetched_limit = 0
         self._fetched_mots: set[int] | None = set()
-        # Spread the polls of many installations instead of all hitting :00.
-        self._jitter = random.uniform(0, 15)
 
     # -- profile registry ---------------------------------------------------
     @callback
@@ -234,10 +272,7 @@ class StopCoordinator(DataUpdateCoordinator[StopData]):
         base = min(
             (p.scan_interval for p in self.profiles.values()), default=DEFAULT_SCAN_INTERVAL
         )
-        delay = timedelta(seconds=base + self._jitter)
-        if self._failures:
-            delay = min(delay * (2 ** min(self._failures, 4)), MAX_BACKOFF)
-        self.update_interval = delay
+        self.update_interval = self._with_backoff(timedelta(seconds=base))
 
     # -- polling ------------------------------------------------------------
     async def _async_update_data(self) -> StopData:
@@ -247,32 +282,21 @@ class StopCoordinator(DataUpdateCoordinator[StopData]):
                 self.stop_id, limit, mots
             )
         except StopNotFound as err:
-            self._failures += 1
+            self._record_failure()
             self._set_interval()
             raise UpdateFailed(
                 f"Stop {self.stop_id} is unknown to the VRR - remove and re-add it"
             ) from err
         except VrrApiError as err:
-            self._failures += 1
+            self._record_failure()
             self._set_interval()
             raise UpdateFailed(str(err)) from err
 
-        self._failures = 0
+        now = datetime.now(timezone.utc)
+        self._record_success(now)
         self._set_interval()
         self._fetched_limit, self._fetched_mots = limit, mots
-        now = datetime.now(timezone.utc)
-        self.last_success = now
         return StopData(stop_name, departures, directions_from(departures), now)
-
-    @property
-    def fresh(self) -> bool:
-        """Last good data is recent enough to keep showing it."""
-        if self.last_success is None:
-            return False
-        if self.last_update_success:
-            return True
-        age = (datetime.now(timezone.utc) - self.last_success).total_seconds()
-        return age < STALE_AFTER_SECONDS
 
 
 def get_stop_coordinator(hass: HomeAssistant, stop_id: str) -> StopCoordinator:
