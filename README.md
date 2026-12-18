@@ -187,6 +187,15 @@ Each item in the `departures` attribute has: `line`, `destination`, `direction`,
 `planned`, `estimated`, `time`, `minutes`, `delay`, `delay_reason`,
 `cancelled`, `realtime`, `infos`.
 
+## Removal
+
+1. Remove the cards from your dashboards (`vrr-live-card`, `vrr-leave-card`,
+   `vrr-trip-card`), otherwise they show as "Custom element doesn't exist".
+2. *Settings → Devices & services → VRR Live*: open the ⋮ menu of each entry
+   and choose **Delete**. Its device and entities go with it.
+3. To uninstall the code as well, remove the repository in HACS (or delete
+   `config/custom_components/vrr_live`) and restart Home Assistant.
+
 ## How is this different from …?
 
 [OpenPublicTransport](https://github.com/NerdySoftPaw/openpublictransport) and

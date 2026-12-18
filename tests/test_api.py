@@ -146,3 +146,14 @@ def test_cards_cite_vrr() -> None:
     # Every card defined in the file renders the source footer.
     assert card.count("${footer(") == card.count("customElements.define(") == 3
     assert 'href="https://www.vrr.de/"' in card and "const VRR_LOGO = '<svg" in card
+
+
+async def test_network_error_is_an_api_error() -> None:
+    import aiohttp
+
+    class Session:
+        def get(self, *a, **kw):
+            raise aiohttp.ClientConnectionError("refused")
+
+    with pytest.raises(VrrApiError, match="refused"):
+        await VrrClient(Session()).search_stops("Essen Hbf")

@@ -15,6 +15,9 @@
         "title": "Choose stop",
         "data": {
           "stop_id": "Stop"
+        },
+        "data_description": {
+          "stop_id": "Pick the stop you mean. The transport types served there are shown in brackets."
         }
       },
       "direction": {
@@ -33,6 +36,9 @@
     "error": {
       "cannot_connect": "Could not reach efa.vrr.de.",
       "no_stops": "No stop found."
+    },
+    "abort": {
+      "already_configured": "This stop is already set up with the same directions and filters. Change the filters of the existing entry first, or pick other directions."
     }
   },
   "options": {

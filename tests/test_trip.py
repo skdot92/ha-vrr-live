@@ -14,13 +14,14 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.setup import async_setup_component
 
-from custom_components.vrr_live.api import ATTRIBUTION, TripError, VrrClient, parse_journey, parse_leg
+from custom_components.vrr_live.api import ATTRIBUTION, TripError, VrrApiError, VrrClient, parse_journey, parse_leg
 from custom_components.vrr_live.const import DOMAIN
 
 from .conftest import load
 
 GRUND = "de:05914:2040"
 DEST_TEXT = "Essen Rüttenscheider Straße 1"
+DEST_ID = load("sf_ruettenscheider")["response"]["locations"][0]["id"]
 
 
 def test_parse_journeys() -> None:
@@ -156,3 +157,55 @@ async def test_action_errors(hass: HomeAssistant, efa, at_fixture_time) -> None:
             DOMAIN, "plan_trip", {"origin": GRUND, "destination": "poiID:1:2:3"},
             blocking=True, return_response=True,
         )
+
+
+async def test_action_api_errors(hass: HomeAssistant, efa, at_fixture_time) -> None:
+    await _setup(hass)
+    efa.fail = VrrApiError("down")
+    with pytest.raises(HomeAssistantError, match="down"):
+        await hass.services.async_call(
+            DOMAIN, "search_location", {"query": DEST_TEXT}, blocking=True, return_response=True
+        )
+    with pytest.raises(HomeAssistantError, match="down"):
+        await hass.services.async_call(
+            DOMAIN, "plan_trip", {"origin": GRUND, "destination": DEST_ID},
+            blocking=True, return_response=True,
+        )
+
+
+async def test_action_origin_entity_without_stop(hass: HomeAssistant, efa, at_fixture_time) -> None:
+    await _setup(hass)
+    hass.states.async_set("sensor.outside", "3")
+    with pytest.raises(ServiceValidationError, match="not a VRR Live sensor"):
+        await hass.services.async_call(
+            DOMAIN, "plan_trip", {"origin": "sensor.outside", "destination": DEST_TEXT},
+            blocking=True, return_response=True,
+        )
+
+
+async def test_action_with_ids_and_local_time(hass: HomeAssistant, efa, at_fixture_time) -> None:
+    """Raw ids get their names from the trip; a naive time is HA's local time."""
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    await _setup(hass)
+    res = await hass.services.async_call(
+        DOMAIN,
+        "plan_trip",
+        {"origin": GRUND, "destination": DEST_ID, "time": "2026-12-01 08:30:00"},
+        blocking=True,
+        return_response=True,
+    )
+    assert res["origin"]["name"] == res["journeys"][0]["legs"][0]["origin"] != GRUND
+    assert res["destination"]["name"] == "Essen, Rüttenscheider Str. 1"
+    trip = [p for e, p in efa.calls if e == "XML_TRIP_REQUEST2"][-1]
+    assert (trip["itdDate"], trip["itdTime"]) == ("20261201", "0830")
+
+
+async def test_client_naive_time_is_utc(efa) -> None:
+    await VrrClient(None).plan_trip(GRUND, DEST_ID, datetime(2026, 12, 1, 7, 30))
+    params = [p for e, p in efa.calls if e == "XML_TRIP_REQUEST2"][-1]
+    assert params["itdTime"] == "0830"
+
+
+@pytest.mark.parametrize("journey", [None, "x", {"legs": []}])
+def test_parse_bad_journeys(journey) -> None:
+    assert parse_journey(journey) is None

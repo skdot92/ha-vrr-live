@@ -15,6 +15,9 @@
         "title": "Haltestelle wählen",
         "data": {
           "stop_id": "Haltestelle"
+        },
+        "data_description": {
+          "stop_id": "Wähle die gemeinte Haltestelle. In Klammern stehen die Verkehrsmittel, die dort halten."
         }
       },
       "direction": {
@@ -33,6 +36,9 @@
     "error": {
       "cannot_connect": "efa.vrr.de ist nicht erreichbar.",
       "no_stops": "Keine Haltestelle gefunden."
+    },
+    "abort": {
+      "already_configured": "Diese Haltestelle ist schon mit denselben Richtungen und Filtern eingerichtet. Ändere zuerst die Filter des bestehenden Eintrags oder wähle andere Richtungen."
     }
   },
   "options": {
