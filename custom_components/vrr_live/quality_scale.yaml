@@ -1,0 +1,93 @@
+# Self-assessment against the Home Assistant Integration Quality Scale.
+# The scale is official for core integrations only; this file documents
+# where VRR Live stands. Bronze and Silver are met.
+rules:
+  # Bronze
+  action-setup: done
+  appropriate-polling: done
+  brands: done
+  common-modules: done
+  config-flow-test-coverage: done
+  config-flow: done
+  dependency-transparency:
+    status: exempt
+    comment: No external requirements; the EFA client lives in api.py.
+  docs-actions: done
+  docs-high-level-description: done
+  docs-installation-instructions: done
+  docs-removal-instructions: done
+  entity-event-setup:
+    status: exempt
+    comment: Entities do not subscribe to library events; they follow the coordinator.
+  entity-unique-id: done
+  has-entity-name: done
+  runtime-data: done
+  test-before-configure: done
+  test-before-setup: done
+  unique-config-entry:
+    status: done
+    comment: >-
+      Several entries per stop are intended (one per direction or filter set),
+      so there is no unique_id. An exact copy of an existing entry (same stop,
+      directions and options) is refused.
+
+  # Silver
+  action-exceptions: done
+  config-entry-unloading: done
+  docs-configuration-parameters: done
+  docs-installation-parameters: done
+  entity-unavailable: done
+  integration-owner: done
+  log-when-unavailable: done
+  parallel-updates: done
+  reauthentication-flow:
+    status: exempt
+    comment: The VRR endpoint needs no credentials.
+  test-coverage: done
+
+  # Gold
+  devices: done
+  diagnostics: todo
+  discovery-update-info:
+    status: exempt
+    comment: Cloud service, nothing to discover.
+  discovery:
+    status: exempt
+    comment: Cloud service, nothing to discover.
+  docs-data-update: todo
+  docs-examples: done
+  docs-known-limitations: todo
+  docs-supported-devices:
+    status: exempt
+    comment: Service integration without physical devices.
+  docs-supported-functions: done
+  docs-troubleshooting: todo
+  docs-use-cases: done
+  dynamic-devices:
+    status: exempt
+    comment: One service device per config entry.
+  entity-category:
+    status: exempt
+    comment: All entities are primary data.
+  entity-device-class:
+    status: done
+    comment: >-
+      The departures sensor deliberately has no device class or unit, so HA
+      does not draw a sawtooth history graph; the next-departure sensor is a
+      timestamp.
+  entity-disabled-by-default:
+    status: exempt
+    comment: Every entity is useful; there are no noisy or rarely used ones.
+  entity-translations: done
+  exception-translations: todo
+  icon-translations: todo
+  reconfiguration-flow: todo
+  repair-issues: todo
+  stale-devices:
+    status: exempt
+    comment: The single device goes away with its config entry.
+
+  # Platinum
+  async-dependency: done
+  inject-websession: done
+  strict-typing: todo

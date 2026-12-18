@@ -86,6 +86,81 @@ async def test_flow_errors(hass: HomeAssistant, efa) -> None:
     assert result["errors"] == {"base": "cannot_connect"}
 
 
+async def test_flow_recovers_after_error(hass: HomeAssistant, efa, at_fixture_time) -> None:
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    efa.fail = VrrApiError("down")
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"query": "Essen Hbf"})
+    assert result["errors"] == {"base": "cannot_connect"}
+    efa.fail = None
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"query": "Essen Hbf"})
+    assert result["step_id"] == "stop"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"stop_id": HBF})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["stop_id"] == HBF
+    await hass.async_block_till_done()
+
+
+async def test_flow_direction_step_without_api(hass: HomeAssistant, efa, at_fixture_time) -> None:
+    """If the stop sides cannot be loaded, the entry can still be created for all of them."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"query": "Essen Hbf"})
+    efa.fail = VrrApiError("down")
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"stop_id": HBF})
+    assert result["step_id"] == "direction"
+    assert result["errors"] == {"base": "cannot_connect"}
+    assert "directions" not in result["data_schema"].schema
+    efa.fail = None
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == result["data"]["stop_name"]
+    assert result["options"]["directions"] == []
+    await hass.async_block_till_done()
+
+
+async def test_flow_refuses_exact_duplicate(hass: HomeAssistant, efa, at_fixture_time) -> None:
+    side_1, side_2 = f"{GRUND}:0:1", f"{GRUND}:0:2"
+    _entry(GRUND, "Grund", directions=[side_2, side_1]).add_to_hass(hass)
+
+    async def add(directions: list[str]):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"query": "Grundschötteler Str"}
+        )
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {"stop_id": GRUND})
+        return await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"directions": directions}
+        )
+
+    # Same stop, same sides (any order), same filters: nothing new.
+    result = await add([side_1, side_2])
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    # Another side of the same stop is fine.
+    result = await add([side_2])
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+
+
+async def test_options_flow_without_api(hass: HomeAssistant, efa, at_fixture_time) -> None:
+    """The options form still opens when the VRR is down, and keeps v0.1 line strings."""
+    entry = _entry(HBF, "Essen Hbf", lines="U11, 106")
+    await _setup(hass, entry)
+    efa.fail = VrrApiError("down")
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    schema = result["data_schema"].schema
+    lines = next(k for k in schema if k == "lines")
+    assert schema[lines].config["options"] == ["U11", "106"]
+    assert lines.description["suggested_value"] == ["U11", "106"]
+
+
 async def test_options_can_be_cleared(hass: HomeAssistant, efa, at_fixture_time) -> None:
     entry = _entry(HBF, "Essen Hbf", lines=["U11"], destinations="Messe")
     await _setup(hass, entry)

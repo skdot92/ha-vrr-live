@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 import voluptuous as vol
@@ -98,6 +99,15 @@ def _title(stop: str, directions: list[Direction], selected: list[str]) -> str:
     return f"{_short_stop(stop)} → {chosen[0].destinations[0]}"
 
 
+def _same_options(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
+    """Equal options, ignoring the order of the chosen directions."""
+
+    def norm(opts: Mapping[str, Any]) -> dict[str, Any]:
+        return {**opts, CONF_DIRECTIONS: sorted(opts.get(CONF_DIRECTIONS) or [])}
+
+    return norm(a) == norm(b)
+
+
 class VrrLiveConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
     MINOR_VERSION = 2
@@ -161,12 +171,19 @@ class VrrLiveConfigFlow(ConfigFlow, domain=DOMAIN):
             title = (user_input.get(CONF_NAME) or "").strip() or _title(
                 self._stop.name, self._directions, selected
             )
-            # The same stop may be added several times (e.g. one entry per
-            # direction), so no unique_id / abort here.
+            options = {CONF_NUMBER: DEFAULT_NUMBER, CONF_DIRECTIONS: selected}
+            # The same stop may be added several times (one entry per direction
+            # or filter), so there is no unique_id. Only an exact copy of an
+            # existing entry is refused.
+            if any(
+                e.data.get(CONF_STOP_ID) == self._stop.id and _same_options(e.options, options)
+                for e in self._async_current_entries(include_ignore=False)
+            ):
+                return self.async_abort(reason="already_configured")
             return self.async_create_entry(
                 title=title,
                 data={CONF_STOP_ID: self._stop.id, CONF_STOP_NAME: self._stop.name},
-                options={CONF_NUMBER: DEFAULT_NUMBER, CONF_DIRECTIONS: selected},
+                options=options,
             )
 
         try:
