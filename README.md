@@ -181,13 +181,14 @@ under *Configure*:
 | Delay threshold | 5 min | 1–60 min | from this delay on `disruption` turns on |
 | Update interval | 120 s | 60–3600 s | polling inside the window (at least 600 s without a window) |
 | Window days | empty | Mon–Sun | empty = no window |
-| Window start / end | – | time | daily window, may cross midnight |
+| Window start / end | – | time | daily window, may cross midnight; start and end must differ |
 | Idle interval | 0 | 0 or 300–86400 s | polling outside the window, 0 = no polling until the next window starts |
 
 A window only applies if days, start and end are all set, otherwise the form
 reports an error. **Setting a time window is recommended:** trip responses are
-large (about 1 MB), so without a window the integration polls no more often than every
-10 minutes, whatever interval you choose.
+large (about 1 MB), so without a window the integration normally polls only every
+10 minutes, whatever interval you choose. It fetches earlier only once every known
+connection has been missed (at most once a minute).
 
 | Entity (entry "Work") | State | Attributes |
 | --- | --- | --- |

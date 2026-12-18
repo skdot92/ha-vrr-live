@@ -43,7 +43,8 @@ class TickMixin:
 
     def _recompute(self, now: datetime) -> bool:
         """Update _attr_* from the data; return True if the state changed."""
-        fingerprint = self._compute(now)
+        # Availability is part of the state, so a tick also writes the switch to stale.
+        fingerprint = (self.available, self._compute(now))
         changed = fingerprint != self._fingerprint
         self._fingerprint = fingerprint
         return changed

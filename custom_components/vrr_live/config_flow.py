@@ -486,6 +486,10 @@ class CommuteOptionsFlow(OptionsFlowWithReload):
             ]
             if any(window) and not all(window):
                 errors["base"] = "incomplete_window"
+            elif all(window) and str(user_input[CONF_WINDOW_START])[:5] == str(
+                user_input[CONF_WINDOW_END]
+            )[:5]:
+                errors["base"] = "empty_window"
             idle = user_input.get(CONF_IDLE_INTERVAL) or 0
             if 0 < idle < MIN_IDLE_INTERVAL:
                 errors[CONF_IDLE_INTERVAL] = "idle_too_short"

@@ -146,6 +146,7 @@
     },
     "error": {
       "incomplete_window": "Set weekdays, start and end together – or leave all three empty.",
+      "empty_window": "Start and end of the time window must differ.",
       "idle_too_short": "Use 0 (off) or at least 300 seconds."
     }
   },

@@ -82,7 +82,8 @@ async def test_interval_outside_window(hass, efa, freezer, now, idle, expected):
     freezer.move_to(now)
     coord = make(hass, commute_entry(), {**WINDOW, "idle_interval": idle})
     await coord.async_refresh()
-    assert coord.update_interval == expected
+    jitter = timedelta(seconds=coord._jitter)  # spreads installations at window start
+    assert coord.update_interval == min(expected + jitter, timedelta(seconds=idle or 10**9))
 
 
 async def test_interval_across_dst(hass, efa, freezer):
@@ -90,7 +91,8 @@ async def test_interval_across_dst(hass, efa, freezer):
     freezer.move_to("2026-03-28T11:00:00Z")  # Sat 12:00 CET
     coord = make(hass, commute_entry(), WINDOW)
     await coord.async_refresh()
-    assert coord.update_interval == timedelta(hours=41, minutes=30, seconds=5)
+    jitter = timedelta(seconds=coord._jitter)
+    assert coord.update_interval == timedelta(hours=41, minutes=30, seconds=5) + jitter
 
 
 async def test_empty_result_keeps_base_interval(hass, efa, freezer):
@@ -113,7 +115,8 @@ async def test_failure_outside_window_waits_for_window(hass, efa, freezer):
     efa.fail = VrrApiError("down")
     coord = make(hass, commute_entry(), WINDOW)
     await coord.async_refresh()
-    assert coord.update_interval == timedelta(hours=17, minutes=50, seconds=5)
+    jitter = timedelta(seconds=coord._jitter)
+    assert coord.update_interval == timedelta(hours=17, minutes=50, seconds=5) + jitter
     assert coord._failures == 0  # failures outside the window do not count
 
 
@@ -262,3 +265,37 @@ async def test_stop_entry_keeps_stop_options(hass, efa, at_fixture_time):
     await setup_entry(hass, entry)
     r = await hass.config_entries.options.async_init(entry.entry_id)
     assert "number" in r["data_schema"].schema and "window_days" not in r["data_schema"].schema
+
+
+async def test_entities_stay_available_after_one_failed_poll(hass, efa, freezer):
+    """A single error between minutes-apart polls must not drop catchable trips."""
+    freezer.move_to("2026-12-01T11:40:00Z")
+    entry = commute_entry()
+    await setup_entry(hass, entry)
+    coord = entry.runtime_data.coordinator
+    efa.fail = VrrApiError("down")
+    freezer.move_to("2026-12-01T11:47:00Z")  # 7 min after the last success
+    await coord.async_refresh()
+    await hass.async_block_till_done()
+    assert not coord.last_update_success
+    leave = hass.states.get(ids(hass, entry)["leave_at"])
+    assert leave.state == "2026-12-01T11:50:00+00:00"
+
+    freezer.move_to("2026-12-01T12:21:00Z")  # every fetched trip is gone now
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(ids(hass, entry)["leave_at"]).state == "unavailable"
+
+
+async def test_options_reject_empty_window(hass, efa, freezer):
+    freezer.move_to("2026-12-01T11:40:00Z")
+    entry = commute_entry(access_time=3)
+    await setup_entry(hass, entry)
+    r = await hass.config_entries.options.async_init(entry.entry_id)
+    r = await hass.config_entries.options.async_configure(
+        r["flow_id"],
+        {"access_time": 3, "connections": 3, "lead_time": 2, "delay_threshold": 5,
+         "scan_interval": 120, "idle_interval": 0, "window_days": ["0"],
+         "window_start": "07:00:00", "window_end": "07:00:00"},
+    )
+    assert r["errors"] == {"base": "empty_window"}

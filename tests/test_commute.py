@@ -158,3 +158,9 @@ def test_no_connection_and_missing_departure():
 
 def test_count_limits_connections():
     assert len(evaluate([_j(f"12:{m:02d}") for m in range(0, 50, 10)], NOW, **kw).connections) == 3
+
+
+def test_same_departure_prefers_running_over_cancelled():
+    st = evaluate([_j("12:00", dur=50, cancelled=True), _j("12:00", dur=60)], NOW, **kw)
+    assert st.current is not None and st.current.arrival == utc("13:00")
+    assert st.problems == []

@@ -146,6 +146,7 @@
     },
     "error": {
       "incomplete_window": "Wochentage, Start und Ende nur zusammen setzen – oder alle drei leer lassen.",
+      "empty_window": "Start und Ende des Zeitfensters müssen sich unterscheiden.",
       "idle_too_short": "0 (aus) oder mindestens 300 Sekunden eintragen."
     }
   },

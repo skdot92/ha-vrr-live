@@ -145,6 +145,15 @@ def delay_tight_transfers(journey: Journey) -> list[str]:
     return out
 
 
+def _better(new: Journey, kept: Journey) -> bool:
+    """Of two journeys with the same departure: running beats cancelled, then earliest arrival."""
+    new_cancelled = new.as_dict()["cancelled"]
+    kept_cancelled = kept.as_dict()["cancelled"]
+    if new_cancelled != kept_cancelled:
+        return kept_cancelled
+    return new.arrival is not None and (kept.arrival is None or new.arrival < kept.arrival)
+
+
 def evaluate(
     journeys: list[Journey],
     now: datetime,
@@ -161,9 +170,7 @@ def evaluate(
         if dep is None:
             continue
         kept = best.get(dep)
-        if kept is None or (
-            j.arrival is not None and (kept.arrival is None or j.arrival < kept.arrival)
-        ):
+        if kept is None or _better(j, kept):
             best[dep] = j
 
     walk = timedelta(minutes=access)
@@ -226,6 +233,20 @@ class CommuteCoordinator(PollingHealth, DataUpdateCoordinator[CommuteData]):
         self.destination_id: str = entry.data[CONF_DESTINATION_ID]
         self.client = VrrClient(async_get_clientsession(hass))
 
+    @property
+    def fresh(self) -> bool:
+        """Keep the last trips after a failed poll while one of them is still catchable.
+
+        Commute polls are minutes apart, so the stop entries' fixed 5-minute
+        tolerance would drop still-valid connections after a single error.
+        """
+        if self.last_success is None or self.data is None:
+            return False
+        if self.last_update_success:
+            return True
+        cutoff = dt_util.utcnow() + timedelta(minutes=self.settings.access)
+        return any(j.departure and j.departure >= cutoff for j in self.data.journeys)
+
     def in_window(self, now: datetime | None = None) -> bool:
         s = self.settings
         if not s.has_window:
@@ -236,10 +257,12 @@ class CommuteCoordinator(PollingHealth, DataUpdateCoordinator[CommuteData]):
     def _set_interval(self, now: datetime, journeys: list[Journey]) -> None:
         s = self.settings
         if not self.in_window(now):
+            # Margin keeps the poll inside the window; jitter spreads installations.
             until = (
                 dt_util.as_utc(next_window_start(dt_util.as_local(now), s.days, s.start))
                 - now
                 + OUTSIDE_WINDOW_MARGIN
+                + timedelta(seconds=self._jitter)
             )
             if s.idle_interval > 0:
                 until = min(timedelta(seconds=s.idle_interval), until)
