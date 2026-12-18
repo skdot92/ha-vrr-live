@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, tzinfo
 from typing import Any
 
 import voluptuous as vol
@@ -13,7 +13,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 
-from .api import ATTRIBUTION, Location, TripError, VrrApiError, VrrClient, is_location_id
+from .api import ATTRIBUTION, LOCAL_TZ, Location, TripError, VrrApiError, VrrClient, is_location_id
 from .const import DOMAIN
 
 SERVICE_SEARCH_LOCATION = "search_location"
@@ -37,8 +37,8 @@ PLAN_SCHEMA = vol.Schema(
 )
 
 
-def _client(hass: HomeAssistant) -> VrrClient:
-    return VrrClient(async_get_clientsession(hass))
+def _client(hass: HomeAssistant, tz: tzinfo | None = None) -> VrrClient:
+    return VrrClient(async_get_clientsession(hass), tz=tz)
 
 
 async def _resolve(
@@ -82,7 +82,8 @@ async def _search_location(call: ServiceCall) -> ServiceResponse:
 
 async def _plan_trip(call: ServiceCall) -> ServiceResponse:
     hass = call.hass
-    client = _client(hass)
+    # Resolve the zone without blocking the event loop (ZoneInfo reads from disk).
+    client = _client(hass, await dt_util.async_get_time_zone(LOCAL_TZ))
     when: datetime | None = call.data.get("time")
     if when is not None and when.tzinfo is None:
         when = when.replace(tzinfo=dt_util.get_default_time_zone())

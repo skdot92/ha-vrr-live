@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timezone, tzinfo
 import html
 import logging
 import re
@@ -197,9 +197,18 @@ def _clean(text: str | None) -> str:
 class VrrClient:
     """Talks to the VRR EFA interface."""
 
-    def __init__(self, session: aiohttp.ClientSession, base_url: str = BASE_URL) -> None:
+    def __init__(
+        self,
+        session: aiohttp.ClientSession,
+        base_url: str = BASE_URL,
+        tz: tzinfo | None = None,
+    ) -> None:
         self._session = session
         self._base = base_url.rstrip("/")
+        # Zone for trip time parameters. Pass it in when you already have it
+        # (Home Assistant: dt_util.async_get_time_zone); otherwise it is loaded
+        # once in an executor, because ZoneInfo reads tzdata from disk.
+        self._tz = tz
 
     async def _get(self, endpoint: str, params: dict[str, Any]) -> dict[str, Any]:
         params = {"outputFormat": "rapidJSON", **params}
@@ -329,7 +338,9 @@ class VrrClient:
         if when is not None:
             if when.tzinfo is None:
                 when = when.replace(tzinfo=timezone.utc)
-            local = when.astimezone(ZoneInfo(LOCAL_TZ))
+            if self._tz is None:
+                self._tz = await _load_local_tz()
+            local = when.astimezone(self._tz)
             params["itdDate"] = local.strftime("%Y%m%d")
             params["itdTime"] = local.strftime("%H%M")
             params["itdTripDateTimeDepArr"] = "arr" if arrive_by else "dep"
@@ -345,6 +356,18 @@ class VrrClient:
             if errors:
                 raise TripError("; ".join(errors))
         return journeys
+
+
+_local_tz: tzinfo | None = None
+
+
+async def _load_local_tz() -> tzinfo:
+    """Europe/Berlin, read from disk off the event loop and cached."""
+    global _local_tz
+    if _local_tz is None:
+        loop = asyncio.get_running_loop()
+        _local_tz = await loop.run_in_executor(None, ZoneInfo, LOCAL_TZ)
+    return _local_tz
 
 
 def directions_from(departures: list[Departure]) -> list[Direction]:

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import threading
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -52,6 +55,41 @@ async def test_plan_trip_client(efa) -> None:
     # 07:30 UTC is 08:30 in Germany in December.
     assert (params["itdDate"], params["itdTime"], params["itdTripDateTimeDepArr"]) == ("20261201", "0830", "arr")
     assert params["genC"] == 0
+
+
+def _dest_id() -> str:
+    return load("sf_ruettenscheider")["response"]["locations"][0]["id"]
+
+
+async def test_plan_trip_uses_given_zone(efa) -> None:
+    """A zone passed in is used as is; nothing is loaded from disk on the loop."""
+    with patch("custom_components.vrr_live.api.ZoneInfo", side_effect=AssertionError):
+        client = VrrClient(None, tz=timezone(timedelta(hours=1)))
+        when = datetime(2026, 12, 1, 7, 30, tzinfo=timezone.utc)
+        await client.plan_trip(GRUND, _dest_id(), when)
+    params = [p for e, p in efa.calls if e == "XML_TRIP_REQUEST2"][-1]
+    assert params["itdTime"] == "0830"
+
+
+async def test_plan_trip_loads_zone_off_loop(efa) -> None:
+    """Without a zone, ZoneInfo is built in an executor thread, once."""
+    loop_thread = threading.get_ident()
+    threads: list[int] = []
+
+    def fake_zone(key: str) -> ZoneInfo:
+        threads.append(threading.get_ident())
+        return ZoneInfo(key)
+
+    when = datetime(2026, 12, 1, 7, 30, tzinfo=timezone.utc)
+    with (
+        patch("custom_components.vrr_live.api._local_tz", None),
+        patch("custom_components.vrr_live.api.ZoneInfo", side_effect=fake_zone),
+    ):
+        client = VrrClient(None)
+        await client.plan_trip(GRUND, _dest_id(), when)
+        await client.plan_trip(GRUND, _dest_id(), when)
+    assert threads and loop_thread not in threads
+    assert len(threads) == 1
 
 
 async def test_ambiguous_destination_raises(efa) -> None:
