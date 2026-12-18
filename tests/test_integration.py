@@ -167,6 +167,87 @@ async def test_one_request_per_stop(hass: HomeAssistant, efa, at_fixture_time) -
     assert len(efa.dm_calls()) == 2
 
 
+async def test_second_entry_other_products_refetches(
+    hass: HomeAssistant, efa, at_fixture_time
+) -> None:
+    """Data fetched for trams only can't serve a bus entry at the same stop."""
+    await _setup(hass, _entry(HBF, "Trams", products=["tram"]))
+    assert len(efa.dm_calls()) == 1
+    await _setup(hass, _entry(HBF, "Buses", products=["bus"]))
+    assert len(efa.dm_calls()) == 2
+    params = efa.dm_calls()[-1]
+    assert params["inclMOT_4"] == params["inclMOT_5"] == "on"
+    buses = hass.states.get("sensor.buses_departures").attributes["departures"]
+    assert buses and {d["product"] for d in buses} == {"bus"}
+
+    # A third entry asking for a subset of what was fetched reuses the data.
+    await _setup(hass, _entry(HBF, "Trams 2", products=["tram"]))
+    assert len(efa.dm_calls()) == 2
+
+
+async def test_second_entry_needing_more_events_refetches(
+    hass: HomeAssistant, efa, at_fixture_time
+) -> None:
+    """A line filter needs a bigger limit than a broad entry fetched."""
+    await _setup(hass, _entry(HBF, "Broad"))
+    assert int(efa.dm_calls()[-1]["limit"]) == 20
+    # U11 is not among the first 20 events of the recorded response.
+    await _setup(hass, _entry(HBF, "U11", lines="U11"))
+    assert len(efa.dm_calls()) == 2
+    assert int(efa.dm_calls()[-1]["limit"]) == 150
+    deps = hass.states.get("sensor.u11_departures").attributes["departures"]
+    assert deps and {d["line"] for d in deps} == {"U11"}
+
+
+async def test_second_entry_after_failed_poll_refetches(
+    hass: HomeAssistant, efa, at_fixture_time
+) -> None:
+    """Data left over from before a failed poll is not reused at setup."""
+    await _setup(hass, _entry(HBF, "First"))
+    coordinator = hass.data[DOMAIN][HBF]
+    efa.fail = VrrApiError("timeout")
+    at_fixture_time.tick(timedelta(seconds=90))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert not coordinator.last_update_success and coordinator.data is not None
+    calls = len(efa.dm_calls())
+
+    efa.fail = None
+    await _setup(hass, _entry(HBF, "Second"))
+    assert len(efa.dm_calls()) == calls + 1
+    assert coordinator.last_update_success
+
+
+async def test_backoff_grows_and_resets(hass: HomeAssistant, efa, at_fixture_time) -> None:
+    await _setup(hass, _entry(HBF, "Essen Hbf"))
+    coordinator = hass.data[DOMAIN][HBF]
+    normal = coordinator.update_interval
+    assert timedelta(seconds=60) <= normal <= timedelta(seconds=75)
+
+    async def poll() -> None:
+        at_fixture_time.tick(coordinator.update_interval + timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    efa.fail = VrrApiError("down")
+    await poll()
+    assert coordinator.update_interval == normal * 2
+    await poll()
+    assert coordinator.update_interval == normal * 4
+    for _ in range(4):
+        await poll()
+    assert coordinator.update_interval == timedelta(minutes=15)
+
+    efa.fail = None
+    await poll()
+    assert coordinator.last_update_success
+    assert coordinator.update_interval == normal
+    # The failure count starts over: one new error doubles, not more.
+    efa.fail = VrrApiError("down")
+    await poll()
+    assert coordinator.update_interval == normal * 2
+
+
 async def test_stale_data_kept_then_unavailable(hass: HomeAssistant, efa, at_fixture_time) -> None:
     await _setup(hass, _entry(HBF, "Essen Hbf"))
     efa.fail = VrrApiError("timeout")
